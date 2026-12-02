@@ -4,19 +4,30 @@
 @php
     $openEditOnLoad = $errors->any() && old('_form_mode') === 'edit';
     $editDefaultVenueMode = ($totBatch->tot_venue_id && $totVenues->isNotEmpty()) ? 'existing' : 'new';
-    $trainerPickerData = $availableTrainers->map(function ($t) use ($enrolledTrainerIds) {
-        return [
+    $mapTrainerFilterItem = static function ($trainer, array $extra = []): array {
+        return array_merge([
+            'name' => $trainer?->name ?? '',
+            'phone' => $trainer?->phone ?? '',
+            'email' => $trainer?->email ?? '',
+            'designation' => $trainer?->designation ?? 'Field Master Trainer',
+            'department' => $trainer?->department ?? '',
+            'district_id' => $trainer?->district_id,
+            'district_name' => $trainer?->district?->name ?? 'State-wide',
+            'block_name' => $trainer?->block?->name ?? 'All Blocks',
+        ], $extra);
+    };
+
+    $trainerPickerData = $availableTrainers->map(function ($t) use ($enrolledTrainerIds, $mapTrainerFilterItem) {
+        return $mapTrainerFilterItem($t, [
             'id' => $t->id,
-            'name' => $t->name,
-            'phone' => $t->phone ?? '',
-            'email' => $t->email ?? '',
-            'designation' => $t->designation ?? 'Field Master Trainer',
-            'department' => $t->department ?? '',
-            'district_id' => $t->district_id,
-            'district_name' => $t->district?->name ?? 'State-wide',
-            'block_name' => $t->block?->name ?? 'All Blocks',
             'already_enrolled' => in_array($t->id, $enrolledTrainerIds, true),
-        ];
+        ]);
+    })->values();
+
+    $attendanceFilterData = $enrollments->map(function ($e) use ($mapTrainerFilterItem) {
+        return $mapTrainerFilterItem($e->fieldTrainer, [
+            'id' => $e->id,
+        ]);
     })->values();
 @endphp
 <div class="space-y-6"
@@ -38,19 +49,33 @@
         filterDistrictId: '',
         selectedTrainerIds: [],
         trainers: {{ \Illuminate\Support\Js::from($trainerPickerData) }},
+        attendanceSearch: '',
+        attendanceDistrictId: '',
+        attendanceTrainers: {{ \Illuminate\Support\Js::from($attendanceFilterData) }},
+        matchesTrainerFilter(t, query, districtId) {
+            const q = (query || '').trim().toLowerCase();
+            if (districtId && String(t.district_id || '') !== String(districtId)) return false;
+            if (q !== '') {
+                return t.name.toLowerCase().includes(q)
+                    || t.phone.toLowerCase().includes(q)
+                    || t.email.toLowerCase().includes(q)
+                    || t.designation.toLowerCase().includes(q)
+                    || t.district_name.toLowerCase().includes(q);
+            }
+            return true;
+        },
         get visibleTrainers() {
-            const q = this.searchTrainer.trim().toLowerCase();
-            const dId = this.filterDistrictId;
-            return this.trainers.filter(t => {
-                if (dId && String(t.district_id || '') !== String(dId)) return false;
-                if (q !== '') {
-                    return t.name.toLowerCase().includes(q)
-                        || t.phone.toLowerCase().includes(q)
-                        || t.email.toLowerCase().includes(q)
-                        || t.designation.toLowerCase().includes(q)
-                        || t.district_name.toLowerCase().includes(q);
-                }
-                return true;
+            return this.trainers.filter(t => this.matchesTrainerFilter(t, this.searchTrainer, this.filterDistrictId));
+        },
+        get visibleAttendanceIds() {
+            return this.attendanceTrainers
+                .filter(t => this.matchesTrainerFilter(t, this.attendanceSearch, this.attendanceDistrictId))
+                .map(t => t.id);
+        },
+        toggleVisibleAttendance(checked) {
+            this.visibleAttendanceIds.forEach(id => {
+                const cb = document.getElementById('tot-present-cb-' + id);
+                if (cb && !cb.disabled) cb.checked = checked;
             });
         },
         toggleSelectAllVisible() {
@@ -171,6 +196,19 @@
         <form method="POST" action="{{ route('trainers.tot.enroll', $totBatch) }}" class="space-y-4 text-xs">
             @csrf
 
+            @if($errors->has('trainer_ids') || $errors->has('trainer_ids.*'))
+            <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 space-y-1">
+                @foreach($errors->get('trainer_ids') as $err)
+                    <div>&bull; {{ $err }}</div>
+                @endforeach
+                @foreach($errors->get('trainer_ids.*') as $errMsgs)
+                    @foreach((array) $errMsgs as $err)
+                        <div>&bull; {{ $err }}</div>
+                    @endforeach
+                @endforeach
+            </div>
+            @endif
+
             <!-- Search & District Filters inside Picker -->
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div class="sm:col-span-2 relative">
@@ -227,7 +265,7 @@
                 </template>
 
                 <div x-show="visibleTrainers.length === 0" class="px-4 py-6 text-center text-slate-400">
-                    No active field trainers match your search criteria.
+                    No unassigned active field trainers available (trainers already enrolled in another TOT batch are hidden).
                 </div>
             </div>
 
@@ -246,16 +284,54 @@
         class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         @csrf
 
-        <div class="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-                <h2 class="text-sm font-bold text-slate-900">Trainers List &amp; 1-Day Digital Attendance</h2>
-                <p class="text-xs text-slate-500">
-                    All trainers enrolled in <strong>{{ $totBatch->batch_code }}</strong> ({{ $totBatch->venue_name }}). Mark Present for the 1-day session.
-                </p>
+        <div class="px-6 py-4 border-b border-slate-100 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-bold text-slate-900">Trainers List &amp; 1-Day Digital Attendance</h2>
+                    <p class="text-xs text-slate-500">
+                        All trainers enrolled in <strong>{{ $totBatch->batch_code }}</strong> ({{ $totBatch->venue_name }}). Mark Present for the 1-day session.
+                    </p>
+                </div>
+                <div class="text-xs font-semibold text-slate-600">
+                    <span x-show="!attendanceSearch && !attendanceDistrictId">
+                        Total Enrolled: <span class="font-extrabold text-slate-900">{{ $enrolledCount }}</span>
+                    </span>
+                    <span x-show="attendanceSearch || attendanceDistrictId" style="display: none;">
+                        Showing <span class="font-extrabold text-blue-600" x-text="visibleAttendanceIds.length"></span> of {{ $enrolledCount }} Enrolled
+                    </span>
+                </div>
             </div>
-            <div class="text-xs font-semibold text-slate-600">
-                Total Enrolled: <span class="font-extrabold text-slate-900">{{ $enrolledCount }}</span>
+
+            @if($enrollments->isNotEmpty())
+            <!-- Search & District Filters for Enrolled Trainers & Attendance -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div class="sm:col-span-2 relative">
+                    <input type="text" x-model="attendanceSearch" placeholder="Search field trainer by name, phone, email, or designation..."
+                        class="w-full pl-9 pr-4 py-2 rounded-xl border border-slate-200 bg-slate-50/60 text-xs focus:bg-white focus:border-blue-500 focus:outline-none">
+                    <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                    </div>
+                </div>
+
+                <div class="flex items-center space-x-2">
+                    <select x-model="attendanceDistrictId" class="w-full py-2 px-3 rounded-xl border border-slate-200 bg-slate-50/60 text-xs focus:bg-white focus:border-blue-500 focus:outline-none">
+                        <option value="">All Districts</option>
+                        @foreach($districts as $d)
+                            <option value="{{ $d->id }}">{{ $d->name }}</option>
+                        @endforeach
+                    </select>
+
+                    <button type="button"
+                        x-show="attendanceSearch || attendanceDistrictId"
+                        @click="attendanceSearch = ''; attendanceDistrictId = '';"
+                        style="display: none;"
+                        class="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition shrink-0 cursor-pointer"
+                        title="Clear filter">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
             </div>
+            @endif
         </div>
 
         <div class="overflow-x-auto">
@@ -271,8 +347,8 @@
                                 <span>Present</span>
                                 @if($canManage && $enrollments->isNotEmpty())
                                     <input type="checkbox"
-                                        @change="document.querySelectorAll('.tot-present-cb').forEach(el => { el.checked = $event.target.checked; })"
-                                        title="Toggle all trainers present"
+                                        @change="toggleVisibleAttendance($event.target.checked)"
+                                        title="Toggle visible trainers present"
                                         class="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 cursor-pointer ml-1">
                                 @endif
                             </div>
@@ -286,7 +362,7 @@
                 <tbody class="divide-y divide-slate-200 text-slate-700">
                     @forelse($enrollments as $idx => $enrollment)
                     @php $trainer = $enrollment->fieldTrainer; @endphp
-                    <tr class="hover:bg-slate-50/80 transition">
+                    <tr class="hover:bg-slate-50/80 transition" x-show="visibleAttendanceIds.includes({{ $enrollment->id }})">
                         <td class="px-5 py-3.5 text-center font-bold text-slate-500">
                             {{ $idx + 1 }}
                         </td>
@@ -310,6 +386,7 @@
                         <td class="px-5 py-3.5 text-center">
                             @if($canManage)
                                 <input type="checkbox"
+                                    id="tot-present-cb-{{ $enrollment->id }}"
                                     name="attendance[{{ $enrollment->id }}][is_present]"
                                     value="1"
                                     {{ $enrollment->is_present ? 'checked' : '' }}
@@ -358,6 +435,13 @@
                         </td>
                     </tr>
                     @endforelse
+                    @if($enrollments->isNotEmpty())
+                    <tr x-show="visibleAttendanceIds.length === 0" style="display: none;">
+                        <td colspan="{{ $canManage ? 7 : 6 }}" class="px-6 py-10 text-center text-slate-400">
+                            No enrolled field trainers match your search or district filter.
+                        </td>
+                    </tr>
+                    @endif
                 </tbody>
             </table>
         </div>

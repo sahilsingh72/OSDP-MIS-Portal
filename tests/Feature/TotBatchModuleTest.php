@@ -247,6 +247,66 @@ class TotBatchModuleTest extends TestCase
         ]);
     }
 
+    public function test_trainer_enrolled_in_one_tot_batch_is_hidden_and_blocked_from_other_tot_batches(): void
+    {
+        $tA = $this->createFieldTrainer('UniqueA_' . uniqid());
+        $tB = $this->createFieldTrainer('UniqueB_' . uniqid());
+
+        $batch1 = TotBatch::create([
+            'batch_code' => 'TOT-LOCK-1-' . uniqid(),
+            'training_date' => now()->toDateString(),
+            'venue_name' => 'Hall One',
+            'district_id' => $this->district->id,
+            'created_by' => $this->superAdmin->id,
+        ]);
+
+        $batch2 = TotBatch::create([
+            'batch_code' => 'TOT-LOCK-2-' . uniqid(),
+            'training_date' => now()->toDateString(),
+            'venue_name' => 'Hall Two',
+            'district_id' => $this->district->id,
+            'created_by' => $this->superAdmin->id,
+        ]);
+
+        // Enroll Trainer A into Batch 1
+        $this->actingAs($this->superAdmin)->post(route('trainers.tot.enroll', $batch1), [
+            'trainer_ids' => [$tA->id],
+        ])->assertRedirect();
+
+        // Batch 2 selection list hides Trainer A completely and shows Trainer B
+        $batch2Page = $this->actingAs($this->superAdmin)->get(route('trainers.tot.show', $batch2));
+        $batch2Page->assertOk();
+        $batch2Page->assertDontSee($tA->name);
+        $batch2Page->assertSee($tB->name);
+
+        // Direct POST attempting to enroll Trainer A into Batch 2 is rejected
+        $conflictRes = $this->actingAs($this->pmu)->post(route('trainers.tot.enroll', $batch2), [
+            'trainer_ids' => [$tA->id, $tB->id],
+        ]);
+        $conflictRes->assertSessionHasErrors('trainer_ids');
+        $this->assertDatabaseMissing('tot_batch_trainers', [
+            'tot_batch_id' => $batch2->id,
+            'field_trainer_id' => $tA->id,
+        ]);
+
+        // Removing Trainer A from Batch 1 makes Trainer A available again for Batch 2
+        $this->actingAs($this->superAdmin)->delete(route('trainers.tot.remove-trainer', [$batch1, $tA]))
+            ->assertRedirect();
+
+        $batch2PageAfter = $this->actingAs($this->superAdmin)->get(route('trainers.tot.show', $batch2));
+        $batch2PageAfter->assertOk();
+        $batch2PageAfter->assertSee($tA->name);
+
+        $this->actingAs($this->pmu)->post(route('trainers.tot.enroll', $batch2), [
+            'trainer_ids' => [$tA->id],
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('tot_batch_trainers', [
+            'tot_batch_id' => $batch2->id,
+            'field_trainer_id' => $tA->id,
+        ]);
+    }
+
     public function test_one_day_trainer_attendance_and_readonly_views(): void
     {
         $t1 = $this->createFieldTrainer('PresentOne');
@@ -302,18 +362,22 @@ class TotBatchModuleTest extends TestCase
         ]);
         $this->assertEquals(TotBatch::STATUS_COMPLETED, $batch->fresh()->status);
 
-        // Page renders venue, trainers, and 1-day attendance metrics
+        // Page renders venue, trainers, 1-day attendance metrics, and search/district filters
         $showRes = $this->actingAs($this->superAdmin)->get(route('trainers.tot.show', $batch));
         $showRes->assertOk();
         $showRes->assertSee('DRDA Conference Room');
         $showRes->assertSee($t1->name);
         $showRes->assertSee($t2->name);
         $showRes->assertSee('1 Present');
+        $showRes->assertSee('attendanceSearch', false);
+        $showRes->assertSee('attendanceDistrictId', false);
+        $showRes->assertSee('Search field trainer by name, phone, email, or designation...');
 
-        // OCAC & DLC can view in read-only mode without Save button
+        // OCAC & DLC can view in read-only mode without Save button, and still use attendance filters
         $ocacRes = $this->actingAs($this->ocac)->get(route('trainers.tot.show', $batch));
         $ocacRes->assertOk();
         $ocacRes->assertSee('DRDA Conference Room');
+        $ocacRes->assertSee('attendanceSearch', false);
         $ocacRes->assertDontSee('Save 1-Day Trainer Attendance');
 
         $dlcRes = $this->actingAs($this->dlc)->get(route('trainers.tot.show', $batch));
