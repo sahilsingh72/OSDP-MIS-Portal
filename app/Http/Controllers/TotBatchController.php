@@ -146,7 +146,11 @@ class TotBatchController extends Controller
         $canManage = $this->canManageTot($user);
 
         $availableTrainers = $canManage
-            ? FieldTrainer::where('is_active', true)->with(['district', 'block'])->orderBy('name')->get()
+            ? FieldTrainer::where('is_active', true)
+                ->whereDoesntHave('totEnrollments', fn($q) => $q->where('tot_batch_id', '!=', $totBatch->id))
+                ->with(['district', 'block'])
+                ->orderBy('name')
+                ->get()
             : collect();
 
         $districts = District::where('is_active', true)->orderBy('name')->get();
@@ -224,15 +228,34 @@ class TotBatchController extends Controller
             'trainer_ids.min' => 'Please select at least one field trainer to enroll into this TOT batch.',
         ]);
 
+        $selectedIds = array_values(array_unique(array_map('intval', $validated['trainer_ids'])));
+
+        // Prevent enrolling a trainer who is already enrolled in any other TOT batch
+        $conflicts = TotBatchTrainer::whereIn('field_trainer_id', $selectedIds)
+            ->where('tot_batch_id', '!=', $totBatch->id)
+            ->with(['fieldTrainer', 'totBatch'])
+            ->get();
+
+        if ($conflicts->isNotEmpty()) {
+            $messages = $conflicts->map(function ($c) {
+                $tName = $c->fieldTrainer?->name ?? "Trainer #{$c->field_trainer_id}";
+                $bCode = $c->totBatch?->batch_code ?? "TOT #{$c->tot_batch_id}";
+                return "{$tName} is already enrolled in {$bCode}";
+            })->implode('; ');
+
+            return back()->withErrors([
+                'trainer_ids' => "A trainer can only be enrolled in one TOT batch: {$messages}.",
+            ])->withInput();
+        }
+
         $addedIds = [];
 
-        DB::transaction(function () use ($validated, $totBatch, &$addedIds) {
+        DB::transaction(function () use ($selectedIds, $totBatch, &$addedIds) {
             $existingIds = TotBatchTrainer::where('tot_batch_id', $totBatch->id)
                 ->pluck('field_trainer_id')
                 ->toArray();
 
-            foreach (array_unique($validated['trainer_ids']) as $trainerId) {
-                $trainerId = (int) $trainerId;
+            foreach ($selectedIds as $trainerId) {
                 if (!in_array($trainerId, $existingIds, true)) {
                     TotBatchTrainer::create([
                         'tot_batch_id' => $totBatch->id,
