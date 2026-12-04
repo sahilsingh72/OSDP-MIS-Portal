@@ -109,9 +109,15 @@
 
 <div class="grid grid-cols-1 {{ !empty($showStatus) ? 'sm:grid-cols-2' : '' }} gap-4">
     <div>
-        <label class="block font-semibold text-slate-700 mb-1">District (Optional)</label>
-        <select name="district_id" x-model="{{ $modelPrefix }}.district_id" class="w-full rounded-xl border border-slate-300 bg-slate-50/60 p-2.5 text-xs focus:bg-white focus:border-blue-500 focus:outline-none">
-            <option value="">-- State Level (All Districts) --</option>
+        @php $isDcUser = auth()->user()?->hasRole('district-coordinator'); @endphp
+        <label class="block font-semibold text-slate-700 mb-1">
+            District {{ $isDcUser ? '' : '(Optional)' }} @if($isDcUser)<span class="text-rose-500">*</span>@endif
+        </label>
+        <select name="district_id" x-model="{{ $modelPrefix }}.district_id" {{ $isDcUser ? 'required' : '' }}
+            class="w-full rounded-xl border border-slate-300 bg-slate-50/60 p-2.5 text-xs focus:bg-white focus:border-blue-500 focus:outline-none">
+            @unless($isDcUser)
+                <option value="">-- State Level (All Districts) --</option>
+            @endunless
             @foreach($districts as $d)
                 <option value="{{ $d->id }}">{{ $d->name }}</option>
             @endforeach

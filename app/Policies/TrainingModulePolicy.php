@@ -12,7 +12,7 @@ class TrainingModulePolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->can('master-data.view') || $user->can('master-data.manage');
+        return $user->canAny(['master-data.view', 'master-data.manage', 'modules.create', 'modules.edit']);
     }
 
     /**
@@ -20,7 +20,7 @@ class TrainingModulePolicy
      */
     public function view(User $user, TrainingModule $module): bool
     {
-        return $user->can('master-data.view') || $user->can('master-data.manage');
+        return $user->canAny(['master-data.view', 'master-data.manage', 'modules.create', 'modules.edit']);
     }
 
     /**
@@ -28,7 +28,7 @@ class TrainingModulePolicy
      */
     public function create(User $user): bool
     {
-        return $user->can('master-data.manage');
+        return $user->can('modules.create');
     }
 
     /**
@@ -36,7 +36,7 @@ class TrainingModulePolicy
      */
     public function update(User $user, TrainingModule $module): bool
     {
-        return $user->can('master-data.manage');
+        return $user->can('modules.edit');
     }
 
     /**

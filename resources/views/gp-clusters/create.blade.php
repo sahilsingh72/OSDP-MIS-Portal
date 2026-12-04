@@ -148,18 +148,6 @@
                 </div>
 
                 <div>
-                    <label class="block font-semibold text-slate-700 mb-1">Cluster Coordinator (Optional)</label>
-                    <select name="coordinator_user_id" class="w-full rounded-xl border border-slate-300 bg-slate-50/60 p-2.5 text-xs focus:bg-white focus:border-blue-500 focus:outline-none">
-                        <option value="">-- Optional Coordinator --</option>
-                        @foreach($coordinators as $coord)
-                            <option value="{{ $coord->id }}" {{ old('coordinator_user_id') == $coord->id ? 'selected' : '' }}>
-                                {{ $coord->name }}{{ $coord->designation ? ' (' . $coord->designation . ')' : '' }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div>
                     <label class="block font-semibold text-slate-700 mb-1">Status</label>
                     <select name="status" class="w-full rounded-xl border border-slate-300 bg-slate-50/60 p-2.5 text-xs focus:bg-white focus:border-blue-500 focus:outline-none">
                         <option value="active" {{ old('status', 'active') === 'active' ? 'selected' : '' }}>Active</option>
@@ -167,7 +155,7 @@
                     </select>
                 </div>
 
-                <div class="sm:col-span-2">
+                <div class="sm:col-span-2 lg:col-span-3">
                     <label class="block font-semibold text-slate-700 mb-1">Description / Grouping Notes</label>
                     <input type="text" name="description" value="{{ old('description') }}"
                         placeholder="Optional geographical proximity / cluster grouping notes"

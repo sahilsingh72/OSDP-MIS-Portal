@@ -48,8 +48,28 @@ class PermissionRegistry
             'category' => 'Master Data & Geo-Registry',
         ],
         'master-data.manage' => [
-            'label' => 'Manage Venues & Modules',
-            'description' => 'Create, update, and manage certified training venues and official training curriculum modules.',
+            'label' => 'Manage Geo-Registry & Delete Venues / Modules',
+            'description' => 'Manage administrative geo-registry and delete unused certified venues or curriculum modules.',
+            'category' => 'Master Data & Geo-Registry',
+        ],
+        'venues.create' => [
+            'label' => 'Create Venues',
+            'description' => 'Register new certified training venues (scoped to assigned district for district-level users).',
+            'category' => 'Master Data & Geo-Registry',
+        ],
+        'venues.edit' => [
+            'label' => 'Edit Venues',
+            'description' => 'Update existing certified training venues, capacity, and facilities (scoped to assigned district for district-level users).',
+            'category' => 'Master Data & Geo-Registry',
+        ],
+        'modules.create' => [
+            'label' => 'Create Curriculum Modules',
+            'description' => 'Add new official OSDP 2.0 training curriculum modules and topic outlines.',
+            'category' => 'Master Data & Geo-Registry',
+        ],
+        'modules.edit' => [
+            'label' => 'Edit Curriculum Modules',
+            'description' => 'Update existing curriculum modules, syllabus topics, and active status.',
             'category' => 'Master Data & Geo-Registry',
         ],
 
@@ -106,6 +126,16 @@ class PermissionRegistry
         'trainers.manage' => [
             'label' => 'Manage Field Trainers',
             'description' => 'Update trainer profiles, geographic allocations, and activate or deactivate accounts.',
+            'category' => 'Field Trainers & Faculty',
+        ],
+        'tot.view' => [
+            'label' => 'View TOT Batches & Attendance',
+            'description' => 'Browse 1-day Training of Trainers (TOT) batches, venues, enrolled trainer lists, and attendance status.',
+            'category' => 'Field Trainers & Faculty',
+        ],
+        'tot.manage' => [
+            'label' => 'Create & Manage TOT Batches',
+            'description' => 'Create 1-day TOT batches, manage TOT venues, enroll field trainers, and record 1-day trainer attendance.',
             'category' => 'Field Trainers & Faculty',
         ],
 

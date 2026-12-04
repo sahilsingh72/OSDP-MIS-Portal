@@ -126,51 +126,14 @@
                     <label class="block text-xs font-semibold text-slate-700 mb-1">
                         Planned Participants <span class="text-rose-500">*</span>
                     </label>
-                    <input type="number" id="planned_participants" name="planned_participants" required min="5" max="100"
+                    <input type="number" id="planned_participants" name="planned_participants" required min="1" max="500"
                         value="{{ old('planned_participants', 30) }}"
                         class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs focus:border-blue-500 focus:outline-none">
                 </div>
             </div>
         </div>
 
-        <!-- Section 3: Trainer Deployment -->
-        <div class="space-y-4">
-            <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-200">
-                3. Trainer Deployment
-            </h2>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">
-                        Primary Master Trainer <span class="text-rose-500">*</span>
-                    </label>
-                    <select name="primary_trainer_id" required
-                        class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs focus:border-blue-500 focus:outline-none">
-                        <option value="">-- Assign Primary Trainer --</option>
-                        @foreach($trainers as $trainer)
-                            <option value="{{ $trainer->id }}" {{ old('primary_trainer_id') == $trainer->id ? 'selected' : '' }}>
-                                {{ $trainer->name }} ({{ $trainer->email }})
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">
-                        Co-Trainer <span class="text-slate-400 font-normal">(Optional)</span>
-                    </label>
-                    <select name="co_trainer_id"
-                        class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs focus:border-blue-500 focus:outline-none">
-                        <option value="">-- None / Single Trainer --</option>
-                        @foreach($trainers as $trainer)
-                            <option value="{{ $trainer->id }}" {{ old('co_trainer_id') == $trainer->id ? 'selected' : '' }}>
-                                {{ $trainer->name }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-            </div>
-        </div>
+        @include('batches._trainer-deployment', ['selectedPrimaryTrainerId' => null, 'selectedCoTrainerId' => null])
 
         <!-- Section 4: Curricular Modules Covered -->
         <div class="space-y-4">

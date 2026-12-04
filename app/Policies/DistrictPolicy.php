@@ -12,7 +12,14 @@ class DistrictPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->can('master-data.view');
+        return $user->canAny([
+            'master-data.view',
+            'master-data.manage',
+            'venues.create',
+            'venues.edit',
+            'modules.create',
+            'modules.edit',
+        ]);
     }
 
     /**
@@ -20,7 +27,14 @@ class DistrictPolicy
      */
     public function view(User $user, District $district): bool
     {
-        return $user->can('master-data.view');
+        return $user->canAny([
+            'master-data.view',
+            'master-data.manage',
+            'venues.create',
+            'venues.edit',
+            'modules.create',
+            'modules.edit',
+        ]);
     }
 
     /**

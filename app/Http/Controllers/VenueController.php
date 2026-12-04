@@ -8,6 +8,7 @@ use App\Models\District;
 use App\Models\Venue;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
 class VenueController extends Controller
@@ -27,7 +28,7 @@ class VenueController extends Controller
     {
         $this->authorize('create', Venue::class);
 
-        $districts = District::where('is_active', true)->orderBy('name')->get();
+        $districts = $this->scopedDistrictsForUser();
 
         return view('venues.create', compact('districts'));
     }
@@ -50,6 +51,8 @@ class VenueController extends Controller
             'contact_phone' => ['nullable', 'string', 'max:20'],
             'is_active' => ['nullable', 'boolean'],
         ]);
+
+        $this->ensureDistrictInScope((int) $validated['district_id']);
 
         $facilities = [
             'projector' => (bool)$request->input('facilities.projector', false),
@@ -83,7 +86,7 @@ class VenueController extends Controller
     {
         $this->authorize('update', $venue);
 
-        $districts = District::where('is_active', true)->orderBy('name')->get();
+        $districts = $this->scopedDistrictsForUser();
         $blocks = Block::where('district_id', $venue->district_id)->where('is_active', true)->orderBy('name')->get();
         $batchesCount = $venue->batches()->count();
 
@@ -108,6 +111,8 @@ class VenueController extends Controller
             'contact_phone' => ['nullable', 'string', 'max:20'],
             'is_active' => ['nullable', 'boolean'],
         ]);
+
+        $this->ensureDistrictInScope((int) $validated['district_id']);
 
         $facilities = [
             'projector' => (bool)$request->input('facilities.projector', false),
@@ -160,5 +165,23 @@ class VenueController extends Controller
 
         return redirect()->route('master-data.index')
             ->with('status', "Training Venue '{$name}' was deleted successfully.");
+    }
+
+    protected function scopedDistrictsForUser()
+    {
+        $scopedIds = Auth::user()->accessibleDistrictIds();
+
+        return District::where('is_active', true)
+            ->when($scopedIds !== null, fn ($q) => $q->whereIn('id', !empty($scopedIds) ? $scopedIds : [-1]))
+            ->orderBy('name')
+            ->get();
+    }
+
+    protected function ensureDistrictInScope(int $districtId): void
+    {
+        $scopedIds = Auth::user()->accessibleDistrictIds();
+        if ($scopedIds !== null && !in_array($districtId, $scopedIds, true)) {
+            abort(403, 'Unauthorized. You can only manage venues within your assigned district.');
+        }
     }
 }

@@ -41,7 +41,7 @@
         </a>
 
         <!-- Field Trainers & TOT Sub-Sidebar -->
-        @if(auth()->user()->can('trainers.view') || auth()->user()->hasRole(['super-admin', 'pmu', 'district-coordinator', 'ocac']))
+        @if(auth()->user()->can('trainers.view') || auth()->user()->can('tot.view') || auth()->user()->can('tot.manage') || auth()->user()->hasRole(['super-admin', 'pmu', 'district-coordinator', 'ocac']))
         @php
             $isTrainersSection = request()->routeIs('trainers.*');
             $isTrainersDirectory = $isTrainersSection && !request()->routeIs('trainers.tot.*');
@@ -62,16 +62,20 @@
             </button>
 
             <div x-show="open" x-transition.opacity.duration.150ms class="ml-5 pl-2.5 border-l border-slate-200 space-y-0.5" style="{{ $isTrainersSection ? '' : 'display: none;' }}">
+                @if(auth()->user()->can('trainers.view') || auth()->user()->hasRole(['super-admin', 'pmu', 'district-coordinator', 'ocac']))
                 <a href="{{ route('trainers.index') }}"
                     class="flex items-center px-3 py-1.5 rounded-lg text-[12.5px] font-medium transition {{ $isTrainersDirectory ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
                     <span class="w-1.5 h-1.5 rounded-full mr-2.5 {{ $isTrainersDirectory ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
                     <span>Trainers Directory</span>
                 </a>
+                @endif
+                @if(auth()->user()->can('tot.view') || auth()->user()->can('tot.manage') || auth()->user()->can('trainers.view') || auth()->user()->hasRole(['super-admin', 'pmu', 'district-coordinator', 'ocac']))
                 <a href="{{ route('trainers.tot.index') }}"
                     class="flex items-center px-3 py-1.5 rounded-lg text-[12.5px] font-medium transition {{ $isTot ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
                     <span class="w-1.5 h-1.5 rounded-full mr-2.5 {{ $isTot ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
                     <span>TOT</span>
                 </a>
+                @endif
             </div>
         </div>
         @endif
@@ -214,7 +218,7 @@
         <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3 pt-3 mb-1.5">Administration</div>
 
         <!-- Master Data -->
-        @can('master-data.view')
+        @can('viewAny', \App\Models\District::class)
         @php $isMasterData = request()->routeIs('master-data.*', 'venues.*', 'modules.*'); @endphp
         <a href="{{ route('master-data.index') }}"
             class="group flex items-center px-3 py-2 rounded-xl font-medium transition {{ $isMasterData ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/90 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">

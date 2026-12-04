@@ -76,6 +76,7 @@ Route::middleware(['auth', CheckActiveUser::class])->group(function () {
     Route::get('/api/districts/{district}/blocks', [MasterDataController::class, 'getBlocks'])->name('api.districts.blocks');
     Route::get('/api/blocks/{block}/gram-panchayats', [MasterDataController::class, 'getGramPanchayats'])->name('api.blocks.gps');
     Route::get('/api/districts/{district}/gp-clusters', [MasterDataController::class, 'getGpClusters'])->name('api.districts.gp-clusters');
+    Route::get('/api/trainers', [TrainingBatchController::class, 'getTrainersByDistrict'])->name('api.trainers');
 
     // Curriculum Modules Management
     Route::resource('modules', TrainingModuleController::class)->except(['show']);
@@ -214,4 +215,5 @@ Route::middleware(['auth', CheckActiveUser::class])->group(function () {
     // System Settings
     Route::get('/settings', [SystemSettingController::class, 'index'])->name('settings.index');
     Route::post('/settings', [SystemSettingController::class, 'update'])->name('settings.update');
+    Route::post('/settings/tier-capacities', [SystemSettingController::class, 'updateTierCapacities'])->name('settings.tier-capacities.update');
 });

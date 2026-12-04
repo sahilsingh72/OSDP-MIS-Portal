@@ -5,7 +5,9 @@
 
     <div>
         <h1 class="text-xl font-bold text-slate-900 tracking-tight">Administrative & Master Reference Data</h1>
-        <p class="text-xs text-slate-500 mt-0.5">30 Districts of Odisha, Training Tiers, Curriculum Modules 1 to 8, and Certified Venues</p>
+        <p class="text-xs text-slate-500 mt-0.5">
+            {{ !empty($isStatewide) ? '30 Districts of Odisha' : ($scopedDistrictNames->isNotEmpty() ? $scopedDistrictNames->implode(', ') . ' District' : 'Assigned District') }}, Training Tiers, Curriculum Modules 1 to 8, and Certified Venues
+        </p>
     </div>
 
     <!-- Tiers & Modules Grid -->
@@ -13,9 +15,20 @@
 
         <!-- Training Tiers Card -->
         <div class="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-4">
-            <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-200">
-                Training Tiers Hierarchy
-            </h2>
+            <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                    Training Tiers Hierarchy
+                </h2>
+                @if(!empty($isStatewide))
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
+                        All State Data
+                    </span>
+                @elseif(isset($scopedDistrictNames) && $scopedDistrictNames->isNotEmpty())
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                        {{ $scopedDistrictNames->implode(', ') }} District
+                    </span>
+                @endif
+            </div>
             <div class="space-y-3">
                 @foreach($tiers as $tier)
                 <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between text-xs">
@@ -294,7 +307,7 @@
                     @empty
                     <tr>
                         <td colspan="8" class="px-6 py-8 text-center text-slate-400">
-                            No training venues registered yet.
+                            {{ !empty($isStatewide) ? 'No training venues registered yet.' : 'No training venues registered in your assigned district yet.' }}
                         </td>
                     </tr>
                     @endforelse
@@ -303,13 +316,13 @@
         </div>
     </div>
 
-    <!-- 30 Districts of Odisha Table -->
+    <!-- Districts Overview Table -->
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between">
             <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                Districts of Odisha (30 Administrative Units)
+                {{ !empty($isStatewide) ? 'Districts of Odisha (30 Administrative Units)' : 'Assigned District Overview' }}
             </h2>
-            <span class="text-xs text-slate-400 font-semibold">{{ $districts->count() }} Districts</span>
+            <span class="text-xs text-slate-400 font-semibold">{{ $districts->count() }} {{ $districts->count() === 1 ? 'District' : 'Districts' }}</span>
         </div>
 
         <div class="overflow-x-auto">
@@ -325,7 +338,7 @@
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-200 text-slate-700">
-                    @foreach($districts as $d)
+                    @forelse($districts as $d)
                     <tr class="hover:bg-slate-50 transition">
                         <td class="px-6 py-3.5 font-bold font-mono text-slate-500">{{ $d->code }}</td>
                         <td class="px-6 py-3.5 font-bold text-slate-900">{{ $d->name }}</td>
@@ -336,7 +349,13 @@
                             <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">Active</span>
                         </td>
                     </tr>
-                    @endforeach
+                    @empty
+                    <tr>
+                        <td colspan="6" class="px-6 py-8 text-center text-slate-400">
+                            No districts assigned to your account.
+                        </td>
+                    </tr>
+                    @endforelse
                 </tbody>
             </table>
         </div>

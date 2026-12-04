@@ -15,6 +15,8 @@
      data-has-any-clusters="{{ $hasAnyClusters ? '1' : '0' }}"
      data-include-cluster="{{ $includeClusterId ?? '' }}"
      data-create-cluster-url="{{ route('gp-clusters.create') }}"
+     data-trainers-url="{{ route('api.trainers') }}"
+     data-batch-id="{{ !empty($isEditMode) && isset($batch) ? $batch->id : '' }}"
      data-is-edit="{{ !empty($isEditMode) ? '1' : '0' }}">
 
     <div class="p-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/30 space-y-3">
@@ -113,11 +115,17 @@ document.addEventListener('DOMContentLoaded', function () {
     const assignedBody = document.getElementById('cluster_assigned_gps_body');
     const selectedBadge = document.getElementById('selected_cluster_badge');
     const plannedInput = document.getElementById('planned_participants');
+    const primaryTrainerSelect = document.getElementById('primary_trainer_id');
+    const coTrainerSelect = document.getElementById('co_trainer_id');
+    const trainerEmptyHint = document.getElementById('trainer_empty_hint');
 
     const hasAnyClusters = gpContainer?.dataset.hasAnyClusters === '1';
     const includeClusterId = gpContainer?.dataset.includeCluster || '';
     const baseCreateClusterUrl = gpContainer?.dataset.createClusterUrl || '/gp-clusters/create';
+    const trainersUrl = gpContainer?.dataset.trainersUrl || '/api/trainers';
+    const editBatchId = gpContainer?.dataset.batchId || '';
     const isEditMode = gpContainer?.dataset.isEdit === '1';
+    let trainerRequestSeq = 0;
 
     let currentClusters = [];
     try {
@@ -302,6 +310,56 @@ document.addEventListener('DOMContentLoaded', function () {
             });
     }
 
+    function populateTrainerSelect(selectEl, placeholder, trainers, includeEmail) {
+        if (!selectEl) return;
+        const previousVal = selectEl.value;
+        selectEl.innerHTML = `<option value="">${placeholder}</option>`;
+
+        let matchedPrev = false;
+        trainers.forEach(trainer => {
+            const opt = document.createElement('option');
+            opt.value = trainer.id;
+            opt.textContent = includeEmail && trainer.email
+                ? `${trainer.name} (${trainer.email})`
+                : trainer.name;
+            if (String(trainer.id) === String(previousVal)) {
+                opt.selected = true;
+                matchedPrev = true;
+            }
+            selectEl.appendChild(opt);
+        });
+
+        selectEl.value = matchedPrev ? String(previousVal) : '';
+    }
+
+    function loadDistrictTrainers(districtId) {
+        if (!primaryTrainerSelect && !coTrainerSelect) return;
+
+        const reqSeq = ++trainerRequestSeq;
+        const params = new URLSearchParams();
+        if (districtId) params.set('district_id', districtId);
+        if (editBatchId) params.set('batch_id', editBatchId);
+
+        const query = params.toString();
+        const url = query ? `${trainersUrl}?${query}` : trainersUrl;
+
+        fetch(url)
+            .then(res => {
+                if (!res.ok) throw new Error('Failed to load trainers');
+                return res.json();
+            })
+            .then(data => {
+                if (reqSeq !== trainerRequestSeq) return;
+                const trainers = Array.isArray(data) ? data : [];
+                populateTrainerSelect(primaryTrainerSelect, '-- Assign Primary Trainer --', trainers, true);
+                populateTrainerSelect(coTrainerSelect, '-- None / Single Trainer --', trainers, false);
+                if (trainerEmptyHint) {
+                    trainerEmptyHint.classList.toggle('hidden', trainers.length > 0);
+                }
+            })
+            .catch(() => {});
+    }
+
     function syncTierVisibility(isUserChange = false) {
         const gpMode = isGpTierSelected();
         const selectedOpt = tierSelect.options[tierSelect.selectedIndex];
@@ -355,6 +413,7 @@ document.addEventListener('DOMContentLoaded', function () {
         } else {
             loadDistrictBlocks(districtId);
         }
+        loadDistrictTrainers(districtId);
     });
 
     clusterSelect.addEventListener('change', function () {

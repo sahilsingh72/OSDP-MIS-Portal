@@ -682,7 +682,9 @@ class GpClusterManagementTest extends TestCase
 
         // Render all core module pages
         $this->actingAs($this->superAdmin)->get(route('gp-clusters.dashboard'))->assertStatus(200);
-        $this->actingAs($this->superAdmin)->get(route('gp-clusters.create'))->assertStatus(200);
+        $this->actingAs($this->superAdmin)->get(route('gp-clusters.create'))
+            ->assertStatus(200)
+            ->assertDontSee('Cluster Coordinator (Optional)');
         $this->actingAs($this->superAdmin)->get(route('gp-clusters.index'))->assertStatus(200)->assertSee($cluster->cluster_code);
         $this->actingAs($this->superAdmin)->get(route('gp-clusters.show', $cluster))->assertStatus(200)->assertSee('Save Allocations');
         $this->actingAs($this->superAdmin)->get(route('gp-clusters.edit', $cluster))->assertStatus(200);
