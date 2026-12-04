@@ -141,7 +141,7 @@
                                 {{ $batch->batch_code }}
                             </a>
                             @if($batch->is_overdue)
-                                <span class="block text-[10px] text-rose-600 font-semibold uppercase tracking-wide">⚠️ Overdue (>48h)</span>
+                                <span class="block text-[10px] text-slate-500 font-semibold uppercase tracking-wide">⚠️ Overdue (>48h)</span>
                             @endif
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap">

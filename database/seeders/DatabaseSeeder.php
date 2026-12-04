@@ -16,6 +16,7 @@ class DatabaseSeeder extends Seeder
             MasterDataSeeder::class,
             TrainingProgrammeSeeder::class,
             DistrictCoordinatorSeeder::class,
+            GpClusterTargetSeeder::class,
         ]);
     }
 }

@@ -34,4 +34,19 @@ class District extends Model
     {
         return $this->hasMany(TrainingBatch::class);
     }
+
+    public function gramPanchayats(): HasMany
+    {
+        return $this->hasMany(GramPanchayat::class);
+    }
+
+    public function clusterTarget(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(GpClusterTarget::class);
+    }
+
+    public function gpClusters(): HasMany
+    {
+        return $this->hasMany(GpCluster::class);
+    }
 }

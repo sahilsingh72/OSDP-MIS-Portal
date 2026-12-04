@@ -7,6 +7,11 @@ use App\Http\Controllers\BatchReviewController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FieldTrainerController;
 use App\Http\Controllers\FieldVerificationController;
+use App\Http\Controllers\GpClusterAssignmentController;
+use App\Http\Controllers\GpClusterConfigController;
+use App\Http\Controllers\GpClusterController;
+use App\Http\Controllers\GpClusterDashboardController;
+use App\Http\Controllers\GpClusterReportController;
 use App\Http\Controllers\MasterDataController;
 use App\Http\Controllers\ParticipantController;
 use App\Http\Controllers\ParticipantFeedbackController;
@@ -70,6 +75,7 @@ Route::middleware(['auth', CheckActiveUser::class])->group(function () {
     Route::get('/master-data', [MasterDataController::class, 'index'])->name('master-data.index');
     Route::get('/api/districts/{district}/blocks', [MasterDataController::class, 'getBlocks'])->name('api.districts.blocks');
     Route::get('/api/blocks/{block}/gram-panchayats', [MasterDataController::class, 'getGramPanchayats'])->name('api.blocks.gps');
+    Route::get('/api/districts/{district}/gp-clusters', [MasterDataController::class, 'getGpClusters'])->name('api.districts.gp-clusters');
 
     // Curriculum Modules Management
     Route::resource('modules', TrainingModuleController::class)->except(['show']);
@@ -150,6 +156,46 @@ Route::middleware(['auth', CheckActiveUser::class])->group(function () {
     // Reports & Exports
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/reports/export/csv', [ReportController::class, 'exportCsv'])->name('reports.export.csv');
+
+    // GP Cluster Management Module
+    Route::prefix('gp-clusters')->name('gp-clusters.')->group(function () {
+        Route::get('/', [GpClusterDashboardController::class, 'index'])->name('dashboard');
+        Route::get('/list', [GpClusterController::class, 'index'])->name('index');
+        Route::get('/create', [GpClusterController::class, 'create'])->name('create');
+        Route::post('/', [GpClusterController::class, 'store'])->name('store');
+
+        Route::get('/api/districts/{district}/gps', [GpClusterController::class, 'getDistrictGps'])->name('api.district-gps');
+
+        // Automatic Cluster Generation & Preview
+        Route::get('/auto-generate', [GpClusterController::class, 'autoGenerateForm'])->name('auto-generate');
+        Route::post('/auto-generate/preview', [GpClusterController::class, 'autoGeneratePreview'])->name('auto-generate.preview');
+        Route::post('/auto-generate/confirm', [GpClusterController::class, 'autoGenerateConfirm'])->name('auto-generate.confirm');
+
+        // GP Assignment Management
+        Route::get('/assignments', [GpClusterAssignmentController::class, 'index'])->name('assignments');
+        Route::post('/assignments', [GpClusterAssignmentController::class, 'assignGp'])->name('assignments.store');
+
+        // Cluster Reports & Exports
+        Route::get('/reports', [GpClusterReportController::class, 'index'])->name('reports');
+        Route::get('/reports/export/excel', [GpClusterReportController::class, 'exportExcel'])->name('reports.export.excel');
+        Route::get('/reports/export/csv', [GpClusterReportController::class, 'exportCsv'])->name('reports.export.csv');
+
+        // District-wise Cluster Configuration
+        Route::get('/configuration', [GpClusterConfigController::class, 'index'])->name('config');
+        Route::put('/configuration/{target}', [GpClusterConfigController::class, 'updateTarget'])->name('config.update');
+        Route::post('/configuration/import-excel', [GpClusterConfigController::class, 'importExcel'])->name('config.import');
+
+        // Individual Cluster Details, Edit, Status & GP Operations (wildcard placed after static routes)
+        Route::get('/{gpCluster}', [GpClusterController::class, 'show'])->name('show');
+        Route::get('/{gpCluster}/edit', [GpClusterController::class, 'edit'])->name('edit');
+        Route::put('/{gpCluster}', [GpClusterController::class, 'update'])->name('update');
+        Route::delete('/{gpCluster}', [GpClusterController::class, 'destroy'])->name('destroy');
+        Route::post('/{gpCluster}/toggle-status', [GpClusterController::class, 'toggleStatus'])->name('toggle-status');
+        Route::put('/{gpCluster}/allocations', [GpClusterController::class, 'updateAllocations'])->name('allocations.update');
+        Route::post('/{gpCluster}/gps/assign', [GpClusterController::class, 'assignOpenSlot'])->name('gps.assign');
+        Route::delete('/{gpCluster}/gps/{gramPanchayat}', [GpClusterController::class, 'removeGp'])->name('gps.remove');
+        Route::post('/{gpCluster}/gps/replace', [GpClusterController::class, 'replaceGp'])->name('gps.replace');
+    });
 
     // User Management
     Route::post('/users/sync-dlc', [UserController::class, 'syncDlcCoordinators'])->name('users.sync-dlc');

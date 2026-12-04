@@ -8,8 +8,10 @@ use App\Models\GramPanchayat;
 use App\Models\TrainingModule;
 use App\Models\TrainingTier;
 use App\Models\Venue;
+use App\Services\GpClusterService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
 class MasterDataController extends Controller
@@ -53,5 +55,26 @@ class MasterDataController extends Controller
             ->get(['id', 'name', 'code']);
 
         return response()->json($gps);
+    }
+
+    /**
+     * API: Get created GP Clusters (with view-only assigned GPs) for a specific district.
+     */
+    public function getGpClusters(Request $request, int $districtId, GpClusterService $clusterService): JsonResponse
+    {
+        if (Auth::check()) {
+            $scopedDistrictIds = $clusterService->authorizedDistrictIds(Auth::user());
+            if ($scopedDistrictIds !== null && !in_array($districtId, $scopedDistrictIds, true)) {
+                return response()->json([]);
+            }
+        }
+
+        $includeClusterId = $request->filled('include_cluster_id')
+            ? (int) $request->query('include_cluster_id')
+            : null;
+
+        return response()->json(
+            $clusterService->getClustersForDistrictSelection($districtId, $includeClusterId)
+        );
     }
 }

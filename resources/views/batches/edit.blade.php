@@ -55,24 +55,24 @@
 
                 <div>
                     <label class="block font-semibold text-slate-700 mb-1">
-                        District <span class="text-slate-400 font-normal">(Optional for Directorate Tier)</span>
+                        District <span class="text-slate-400 font-normal">(Required for District, Block &amp; GP tiers)</span>
                     </label>
                     <select id="district_id" name="district_id"
                         class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none">
                         <option value="">-- Select District --</option>
                         @foreach($districts as $d)
-                            <option value="{{ $d->id }}" {{ (string)old('district_id', $batch->district_id) === (string)$d->id ? 'selected' : '' }}>
+                            <option value="{{ $d->id }}" {{ (string)$selectedDistrictId === (string)$d->id ? 'selected' : '' }}>
                                 {{ $d->name }} ({{ $d->code }})
                             </option>
                         @endforeach
                     </select>
                 </div>
 
-                <div>
+                <div id="block_field_container" class="{{ $isGpTier ? 'hidden' : '' }}">
                     <label class="block font-semibold text-slate-700 mb-1">
-                        Block <span class="text-slate-400 font-normal">(Applicable for Block & GP tiers)</span>
+                        Block <span class="text-slate-400 font-normal">(Applicable for Block tier)</span>
                     </label>
-                    <select id="block_id" name="block_id"
+                    <select id="block_id" name="block_id" {{ $isGpTier ? 'disabled' : '' }}
                         class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none">
                         <option value="">-- Select Block --</option>
                         @foreach($blocks as $b)
@@ -99,27 +99,7 @@
                 </div>
             </div>
 
-            <!-- Cluster Gram Panchayats selection (hidden unless GP tier selected) -->
-            @php
-                $isGpTier = $batch->tier?->code === 'gram_panchayat' || old('training_tier_id') == optional($tiers->firstWhere('code', 'gram_panchayat'))->id;
-            @endphp
-            <div id="cluster_gp_container" class="{{ $isGpTier ? '' : 'hidden' }} pt-2">
-                <label class="block font-semibold text-slate-700 mb-1">
-                    Cluster Gram Panchayats <span class="text-slate-400 font-normal">(Select all covered GPs for cluster mode)</span>
-                </label>
-                <div id="gp_checkboxes" class="grid grid-cols-2 sm:grid-cols-3 gap-2 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs max-h-36 overflow-y-auto">
-                    @forelse($gps as $gp)
-                        <label class="flex items-center space-x-2 text-slate-700 cursor-pointer">
-                            <input type="checkbox" name="cluster_gps[]" value="{{ $gp->id }}"
-                                {{ in_array($gp->id, old('cluster_gps', $selectedGpIds)) ? 'checked' : '' }}
-                                class="rounded text-blue-600 focus:ring-blue-500 border-slate-300">
-                            <span>{{ $gp->name }}</span>
-                        </label>
-                    @empty
-                        <span class="text-slate-400 col-span-3">Select a Block above to load Gram Panchayats</span>
-                    @endforelse
-                </div>
-            </div>
+            @include('batches._cluster-gp-selector', ['isEditMode' => true])
         </div>
 
         <!-- Section 2: Schedule & Timings -->
@@ -290,82 +270,3 @@
 
 </div>
 @endsection
-
-@push('scripts')
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const tierSelect = document.getElementById('training_tier_id');
-    const districtSelect = document.getElementById('district_id');
-    const blockSelect = document.getElementById('block_id');
-    const gpContainer = document.getElementById('cluster_gp_container');
-    const gpCheckboxes = document.getElementById('gp_checkboxes');
-    const plannedInput = document.getElementById('planned_participants');
-
-    // Auto update target size based on tier
-    tierSelect.addEventListener('change', function() {
-        const selectedOption = tierSelect.options[tierSelect.selectedIndex];
-        const defaultSize = selectedOption.getAttribute('data-size');
-        const tierCode = selectedOption.getAttribute('data-code');
-
-        if (defaultSize && !plannedInput.value) {
-            plannedInput.value = defaultSize;
-        }
-
-        if (tierCode === 'gram_panchayat') {
-            gpContainer.classList.remove('hidden');
-        } else {
-            gpContainer.classList.add('hidden');
-        }
-    });
-
-    // Cascading Blocks dropdown on District selection
-    districtSelect.addEventListener('change', function() {
-        const districtId = this.value;
-        blockSelect.innerHTML = '<option value="">Loading blocks...</option>';
-        gpCheckboxes.innerHTML = '<span class="text-slate-400 col-span-3">Select a Block above</span>';
-
-        if (!districtId) {
-            blockSelect.innerHTML = '<option value="">-- Select District First --</option>';
-            return;
-        }
-
-        fetch(`/api/districts/${districtId}/blocks`)
-            .then(res => res.json())
-            .then(data => {
-                blockSelect.innerHTML = '<option value="">-- Select Block --</option>';
-                data.forEach(block => {
-                    const opt = document.createElement('option');
-                    opt.value = block.id;
-                    opt.textContent = block.name;
-                    blockSelect.appendChild(opt);
-                });
-            })
-            .catch(() => {
-                blockSelect.innerHTML = '<option value="">Error loading blocks</option>';
-            });
-    });
-
-    // Cascading GPs on Block selection
-    blockSelect.addEventListener('change', function() {
-        const blockId = this.value;
-        if (!blockId) return;
-
-        fetch(`/api/blocks/${blockId}/gram-panchayats`)
-            .then(res => res.json())
-            .then(data => {
-                gpCheckboxes.innerHTML = '';
-                if (data.length === 0) {
-                    gpCheckboxes.innerHTML = '<span class="text-slate-400 col-span-3">No GPs found for this block</span>';
-                    return;
-                }
-                data.forEach(gp => {
-                    const label = document.createElement('label');
-                    label.className = 'flex items-center space-x-2 text-slate-700 cursor-pointer';
-                    label.innerHTML = `<input type="checkbox" name="cluster_gps[]" value="${gp.id}" class="rounded text-blue-600 focus:ring-blue-500 border-slate-300"> <span>${gp.name}</span>`;
-                    gpCheckboxes.appendChild(label);
-                });
-            });
-    });
-});
-</script>
-@endpush

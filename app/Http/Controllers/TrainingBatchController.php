@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AuditLog;
 use App\Models\Block;
 use App\Models\District;
+use App\Models\GpCluster;
 use App\Models\GramPanchayat;
 use App\Models\SystemSetting;
 use App\Models\TrainingBatch;
@@ -13,16 +14,18 @@ use App\Models\TrainingPlan;
 use App\Models\TrainingTier;
 use App\Models\User;
 use App\Models\Venue;
+use App\Services\GpClusterService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class TrainingBatchController extends Controller
 {
+    public function __construct(protected GpClusterService $clusterService) {}
     /**
      * Display a listing of training batches with filters.
      */
@@ -33,7 +36,7 @@ class TrainingBatchController extends Controller
         $this->authorize('viewAny', TrainingBatch::class);
 
         $query = TrainingBatch::forUserScope($user)
-            ->with(['tier', 'district', 'block', 'venue', 'trainers']);
+            ->with(['tier', 'district', 'block', 'gpCluster', 'venue', 'trainers']);
 
         // Filters
         if ($request->filled('search')) {
@@ -111,19 +114,16 @@ class TrainingBatchController extends Controller
         $user = Auth::user();
 
         $activePlan = TrainingPlan::where('status', 'active')->firstOrFail();
-        $tiers = TrainingTier::where('is_active', true)->get();
-        $districts = District::where('is_active', true)->get();
-
-        if ($user->hasRole('district-coordinator')) {
-            $assignedIds = $user->assignedDistricts()->pluck('districts.id')->toArray();
-            $districts = $districts->whereIn('id', $assignedIds);
-        }
+        $hierarchyData = $this->buildFormHierarchyData($user);
 
         $trainers = User::role('field-trainer')->where('is_active', true)->get();
         $venues = Venue::where('is_active', true)->get();
         $modules = TrainingModule::where('is_active', true)->orderBy('module_number')->get();
 
-        return view('batches.create', compact('activePlan', 'tiers', 'districts', 'trainers', 'venues', 'modules'));
+        return view('batches.create', array_merge(
+            compact('activePlan', 'trainers', 'venues', 'modules'),
+            $hierarchyData
+        ));
     }
 
     /**
@@ -140,6 +140,7 @@ class TrainingBatchController extends Controller
             'training_tier_id' => ['required', 'exists:training_tiers,id'],
             'district_id' => ['nullable', 'exists:districts,id'],
             'block_id' => ['nullable', 'exists:blocks,id'],
+            'gp_cluster_id' => ['nullable', 'integer', 'exists:gp_clusters,id'],
             'venue_id' => ['nullable', 'exists:venues,id'],
             'scheduled_date' => ['required', 'date', 'after_or_equal:today'],
             'start_time' => ['required'],
@@ -147,32 +148,14 @@ class TrainingBatchController extends Controller
             'planned_participants' => ['required', 'integer', 'min:5', 'max:100'],
             'primary_trainer_id' => ['required', 'exists:users,id'],
             'co_trainer_id' => ['nullable', 'exists:users,id', 'different:primary_trainer_id'],
-            'cluster_gps' => ['nullable', 'array'],
-            'cluster_gps.*' => ['exists:gram_panchayats,id'],
             'modules' => ['required', 'array', 'min:1'],
             'modules.*' => ['exists:training_modules,id'],
             'remarks' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        // Enforce district coordinator scope
-        if ($user->hasRole('district-coordinator')) {
-            if (!$validated['district_id'] || !$user->isAssignedToDistrict((int)$validated['district_id'])) {
-                return back()->withErrors(['district_id' => 'You are only authorized to schedule batches within your assigned district.'])->withInput();
-            }
-        }
-
-        // Validate administrative hierarchy: Block must belong to District
-        if (!empty($validated['block_id']) && !empty($validated['district_id'])) {
-            $blockBelongs = Block::where('id', $validated['block_id'])
-                ->where('district_id', $validated['district_id'])
-                ->exists();
-            if (!$blockBelongs) {
-                return back()->withErrors(['block_id' => 'The selected Block does not belong to the chosen District.'])->withInput();
-            }
-        }
+        [$tier, $blockId, $gpClusterId, $assignedGpIds] = $this->resolveTierHierarchy($validated, $user);
 
         // Generate deterministic unique Batch Code
-        $tier = TrainingTier::findOrFail($validated['training_tier_id']);
         $tierCode = match ($tier->code) {
             'directorate' => 'DIR',
             'district' => 'DST',
@@ -199,13 +182,14 @@ class TrainingBatchController extends Controller
 
         $activePlan = TrainingPlan::where('status', 'active')->firstOrFail();
 
-        DB::transaction(function () use ($validated, $batchCode, $submissionDeadline, $activePlan, $user) {
+        DB::transaction(function () use ($validated, $blockId, $gpClusterId, $assignedGpIds, $batchCode, $submissionDeadline, $activePlan, $user) {
             $batch = TrainingBatch::create([
                 'batch_code' => $batchCode,
                 'training_plan_id' => $activePlan->id,
                 'training_tier_id' => $validated['training_tier_id'],
                 'district_id' => $validated['district_id'] ?? null,
-                'block_id' => $validated['block_id'] ?? null,
+                'block_id' => $blockId,
+                'gp_cluster_id' => $gpClusterId,
                 'venue_id' => $validated['venue_id'] ?? null,
                 'scheduled_date' => $validated['scheduled_date'],
                 'start_time' => $validated['start_time'],
@@ -225,9 +209,9 @@ class TrainingBatchController extends Controller
                 $batch->trainers()->attach($validated['co_trainer_id'], ['role' => 'co-trainer']);
             }
 
-            // Sync cluster GPs if any
-            if (!empty($validated['cluster_gps'])) {
-                $batch->clusterGps()->sync($validated['cluster_gps']);
+            // Sync GPs exclusively from the selected GP cluster
+            if (!empty($assignedGpIds)) {
+                $batch->clusterGps()->sync($assignedGpIds);
             }
 
             // Sync covered modules
@@ -251,9 +235,10 @@ class TrainingBatchController extends Controller
             'tier',
             'district',
             'block',
+            'gpCluster.district',
             'venue',
             'trainers',
-            'clusterGps',
+            'clusterGps.block',
             'modules',
             'uploads.uploader',
             'summary',
@@ -279,13 +264,7 @@ class TrainingBatchController extends Controller
         /** @var User $user */
         $user = Auth::user();
 
-        $tiers = TrainingTier::where('is_active', true)->get();
-        $districts = District::where('is_active', true)->orderBy('name')->get();
-
-        if ($user->hasRole('district-coordinator')) {
-            $assignedIds = $user->assignedDistricts()->pluck('districts.id')->toArray();
-            $districts = $districts->whereIn('id', $assignedIds);
-        }
+        $hierarchyData = $this->buildFormHierarchyData($user, $batch);
 
         $trainers = User::role('field-trainer')
             ->where(function ($q) use ($batch) {
@@ -302,37 +281,16 @@ class TrainingBatchController extends Controller
             ->orderBy('module_number')
             ->get();
 
-        // Preload blocks for current batch district
-        $blocks = $batch->district_id
-            ? Block::where('district_id', $batch->district_id)->where('is_active', true)->orderBy('name')->get()
-            : collect();
-
-        // Preload GPs if block is set
-        $gps = $batch->block_id
-            ? GramPanchayat::where('block_id', $batch->block_id)->where('is_active', true)->orderBy('name')->get()
-            : collect();
-
         $primaryTrainer = $batch->trainers->firstWhere('pivot.role', 'primary') ?? $batch->trainers->first();
         $coTrainer = $batch->trainers->firstWhere('pivot.role', 'co-trainer');
         $primaryTrainerId = $primaryTrainer?->id;
         $coTrainerId = $coTrainer?->id;
 
         $selectedModuleIds = $batch->modules->pluck('id')->toArray();
-        $selectedGpIds = $batch->clusterGps->pluck('id')->toArray();
 
-        return view('batches.edit', compact(
-            'batch',
-            'tiers',
-            'districts',
-            'blocks',
-            'gps',
-            'trainers',
-            'venues',
-            'modules',
-            'primaryTrainerId',
-            'coTrainerId',
-            'selectedModuleIds',
-            'selectedGpIds'
+        return view('batches.edit', array_merge(
+            compact('batch', 'trainers', 'venues', 'modules', 'primaryTrainerId', 'coTrainerId', 'selectedModuleIds'),
+            $hierarchyData
         ));
     }
 
@@ -343,17 +301,19 @@ class TrainingBatchController extends Controller
     {
         $this->authorize('update', $batch);
 
+        /** @var User $user */
+        $user = Auth::user();
+
         $validated = $request->validate([
             'training_tier_id' => ['required', 'exists:training_tiers,id'],
             'district_id' => ['nullable', 'exists:districts,id'],
             'block_id' => ['nullable', 'exists:blocks,id'],
+            'gp_cluster_id' => ['nullable', 'integer', 'exists:gp_clusters,id'],
             'venue_id' => ['nullable', 'exists:venues,id'],
             'primary_trainer_id' => ['required', 'exists:users,id'],
             'co_trainer_id' => ['nullable', 'different:primary_trainer_id', 'exists:users,id'],
             'modules' => ['required', 'array', 'min:1'],
             'modules.*' => ['exists:training_modules,id'],
-            'cluster_gps' => ['nullable', 'array'],
-            'cluster_gps.*' => ['exists:gram_panchayats,id'],
             'scheduled_date' => ['required', 'date'],
             'start_time' => ['required'],
             'end_time' => ['required', 'after:start_time'],
@@ -364,13 +324,16 @@ class TrainingBatchController extends Controller
             'remarks' => ['nullable', 'string', 'max:1000'],
         ]);
 
+        [$tier, $blockId, $gpClusterId, $assignedGpIds] = $this->resolveTierHierarchy($validated, $user, $batch);
+
         $old = $batch->toArray();
 
-        DB::transaction(function () use ($batch, $validated) {
+        DB::transaction(function () use ($batch, $validated, $blockId, $gpClusterId, $assignedGpIds) {
             $batch->update([
                 'training_tier_id' => $validated['training_tier_id'],
                 'district_id' => $validated['district_id'] ?? null,
-                'block_id' => $validated['block_id'] ?? null,
+                'block_id' => $blockId,
+                'gp_cluster_id' => $gpClusterId,
                 'venue_id' => $validated['venue_id'] ?? null,
                 'scheduled_date' => $validated['scheduled_date'],
                 'start_time' => $validated['start_time'],
@@ -394,9 +357,9 @@ class TrainingBatchController extends Controller
             // Sync curriculum modules
             $batch->modules()->sync($validated['modules']);
 
-            // Sync cluster GPs if any
-            if (!empty($validated['cluster_gps'])) {
-                $batch->clusterGps()->sync($validated['cluster_gps']);
+            // Sync cluster GPs exclusively from the selected cluster (or detach on non-GP tier)
+            if (!empty($assignedGpIds)) {
+                $batch->clusterGps()->sync($assignedGpIds);
             } else {
                 $batch->clusterGps()->detach();
             }
@@ -405,6 +368,132 @@ class TrainingBatchController extends Controller
         AuditLog::record('batch_updated', $batch, $old, $batch->fresh()->toArray());
 
         return redirect()->route('batches.show', $batch)->with('status', 'Batch details updated successfully.');
+    }
+
+    /**
+     * Build shared tier, district, block, and created-GP-cluster view data for batch create/edit forms.
+     */
+    protected function buildFormHierarchyData(User $user, ?TrainingBatch $batch = null): array
+    {
+        $tiers = TrainingTier::where('is_active', true)->get();
+        $scopedDistrictIds = $this->clusterService->authorizedDistrictIds($user);
+
+        $districtsQuery = District::where('is_active', true)->orderBy('name');
+        if ($scopedDistrictIds !== null) {
+            $districtsQuery->whereIn('id', $scopedDistrictIds);
+        }
+        $districts = $districtsQuery->get();
+
+        $gpTier = $tiers->firstWhere('code', 'gram_panchayat');
+        $selectedTierId = old('training_tier_id', $batch?->training_tier_id);
+        $isGpTier = $gpTier && (string) $selectedTierId === (string) $gpTier->id;
+
+        $defaultDistrictId = $districts->count() === 1 ? $districts->first()->id : null;
+        $selectedDistrictId = old('district_id', $batch?->district_id ?? $defaultDistrictId);
+
+        $clustersExistQuery = GpCluster::where('status', GpCluster::STATUS_ACTIVE);
+        if ($scopedDistrictIds !== null) {
+            $clustersExistQuery->whereIn('district_id', $scopedDistrictIds);
+        }
+        $hasAnyCreatedClusters = $clustersExistQuery->exists();
+
+        $selectedGpClusterId = old('gp_cluster_id', $batch?->gp_cluster_id);
+        $includeClusterId = $batch?->gp_cluster_id;
+
+        $initialGpClusters = $selectedDistrictId
+            ? $this->clusterService->getClustersForDistrictSelection((int) $selectedDistrictId, $includeClusterId)
+            : [];
+
+        $blocks = $selectedDistrictId
+            ? Block::where('district_id', $selectedDistrictId)->where('is_active', true)->orderBy('name')->get()
+            : collect();
+
+        return compact(
+            'tiers',
+            'districts',
+            'blocks',
+            'isGpTier',
+            'selectedDistrictId',
+            'selectedGpClusterId',
+            'initialGpClusters',
+            'hasAnyCreatedClusters',
+            'includeClusterId'
+        );
+    }
+
+    /**
+     * Validate and resolve administrative hierarchy inputs based on selected training tier.
+     *
+     * @return array{0: TrainingTier, 1: ?int, 2: ?int, 3: array<int, int>}
+     */
+    protected function resolveTierHierarchy(array $validated, User $user, ?TrainingBatch $existingBatch = null): array
+    {
+        $tier = TrainingTier::findOrFail($validated['training_tier_id']);
+
+        if ($user->hasRole('district-coordinator')) {
+            if (empty($validated['district_id']) || !$user->isAssignedToDistrict((int) $validated['district_id'])) {
+                throw ValidationException::withMessages([
+                    'district_id' => 'You are only authorized to schedule batches within your assigned district.',
+                ]);
+            }
+        }
+
+        if ($tier->code === 'gram_panchayat') {
+            if (empty($validated['district_id'])) {
+                throw ValidationException::withMessages([
+                    'district_id' => 'District is required for Gram Panchayat Cluster tier batches.',
+                ]);
+            }
+
+            if (empty($validated['gp_cluster_id'])) {
+                $districtHasClusters = GpCluster::where('district_id', (int) $validated['district_id'])
+                    ->where('status', GpCluster::STATUS_ACTIVE)
+                    ->exists();
+
+                $message = $districtHasClusters
+                    ? 'Please select a created GP Cluster for this Gram Panchayat tier batch.'
+                    : 'No GP cluster has been created in the selected district yet. Please create a GP Cluster first.';
+
+                throw ValidationException::withMessages(['gp_cluster_id' => $message]);
+            }
+
+            $cluster = GpCluster::with('activeMembers')->find((int) $validated['gp_cluster_id']);
+            $isKeepingExistingCluster = $existingBatch && (int) $existingBatch->gp_cluster_id === (int) $cluster?->id;
+
+            if (!$cluster || (int) $cluster->district_id !== (int) $validated['district_id'] || ($cluster->status !== GpCluster::STATUS_ACTIVE && !$isKeepingExistingCluster)) {
+                throw ValidationException::withMessages([
+                    'gp_cluster_id' => 'Selected GP Cluster must be an active created cluster belonging to the chosen District.',
+                ]);
+            }
+
+            $assignedGpIds = $cluster->activeMembers->pluck('gram_panchayat_id')->toArray();
+            if (empty($assignedGpIds) && $isKeepingExistingCluster) {
+                $assignedGpIds = $existingBatch->clusterGps()->pluck('gram_panchayats.id')->toArray();
+            }
+
+            if (empty($assignedGpIds)) {
+                throw ValidationException::withMessages([
+                    'gp_cluster_id' => 'Selected GP Cluster does not have any active Gram Panchayats assigned.',
+                ]);
+            }
+
+            // Block option is intentionally removed for GP tier batches
+            return [$tier, null, $cluster->id, $assignedGpIds];
+        }
+
+        // Standard hierarchy check for Block/District/Directorate tiers
+        if (!empty($validated['block_id']) && !empty($validated['district_id'])) {
+            $blockBelongs = Block::where('id', $validated['block_id'])
+                ->where('district_id', $validated['district_id'])
+                ->exists();
+            if (!$blockBelongs) {
+                throw ValidationException::withMessages([
+                    'block_id' => 'The selected Block does not belong to the chosen District.',
+                ]);
+            }
+        }
+
+        return [$tier, $validated['block_id'] ?? null, null, []];
     }
 
     /**
