@@ -217,6 +217,23 @@ class PermissionRegistry
             'category' => 'Pre & Post Assessments',
         ],
 
+        // GP Cluster Management
+        'gp-clusters.view' => [
+            'label' => 'View GP Clusters & Assignments',
+            'description' => 'Access GP Cluster Dashboard, Cluster List, GP Assignments, and Cluster Progress Reports.',
+            'category' => 'GP Cluster Management',
+        ],
+        'gp-clusters.manage' => [
+            'label' => 'Create & Manage GP Clusters',
+            'description' => 'Create 4-GP and 5-GP clusters, auto-generate cluster groupings, and manage GP assignments within authorized district scope.',
+            'category' => 'GP Cluster Management',
+        ],
+        'gp-clusters.configure' => [
+            'label' => 'Configure District Cluster Targets',
+            'description' => 'Import Excel planning configurations and edit district-wise 4-GP and 5-GP target counts.',
+            'category' => 'GP Cluster Management',
+        ],
+
         // System Settings
         'settings.manage' => [
             'label' => 'Configure System Settings',
@@ -270,6 +287,10 @@ class PermissionRegistry
         'Pre & Post Assessments' => [
             'icon' => 'clipboard-check',
             'description' => 'Transcribe physical Part A (Pre-Assessment) and Part B (Post-Assessment) questionnaires and evaluate learning gains.',
+        ],
+        'GP Cluster Management' => [
+            'icon' => 'map',
+            'description' => 'District-wise 4-GP and 5-GP cluster formation, GP assignments, configuration targets, and progress reports.',
         ],
         'Evidence & Document Vault' => [
             'icon' => 'photograph',

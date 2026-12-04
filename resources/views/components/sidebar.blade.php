@@ -54,7 +54,7 @@
                     <svg class="w-4 h-4 mr-3 flex-shrink-0 {{ $isTrainersSection ? 'text-blue-600' : 'text-slate-400 group-hover:text-slate-600' }} transition-colors" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                     </svg>
-                    <span class="truncate">Field Trainers</span>
+                    <span class="truncate">Master Trainers</span>
                 </span>
                 <svg class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0" :class="open ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
@@ -123,6 +123,69 @@
             <span>Review Queue</span>
         </a>
         @endif
+
+        <!-- Field Verifications & Analytics -->
+        @can('viewAny', \App\Models\GpCluster::class)
+        @php
+            $isGpClusters = request()->routeIs('gp-clusters.*');
+        @endphp
+        <div x-data="{ open: {{ $isGpClusters ? 'true' : 'false' }} }" class="space-y-0.5">
+            <button type="button" @click="open = !open"
+                class="w-full group flex items-center justify-between px-3 py-2 rounded-xl font-medium transition cursor-pointer {{ $isGpClusters ? 'bg-blue-50/70 text-blue-700 font-semibold border border-blue-200/70' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
+                <span class="flex items-center min-w-0">
+                    <svg class="w-4 h-4 mr-3 flex-shrink-0 {{ $isGpClusters ? 'text-blue-600' : 'text-slate-400 group-hover:text-slate-600' }} transition-colors" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                    </svg>
+                    <span class="truncate">GP Cluster Management</span>
+                </span>
+                <svg class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0" :class="open ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                </svg>
+            </button>
+
+            <div x-show="open" x-transition.opacity.duration.150ms class="ml-5 pl-2.5 border-l border-slate-200 space-y-0.5" style="{{ $isGpClusters ? '' : 'display: none;' }}">
+                <a href="{{ route('gp-clusters.dashboard') }}"
+                    class="flex items-center px-3 py-1.5 rounded-lg text-[12px] font-medium transition {{ request()->routeIs('gp-clusters.dashboard') ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
+                    <span class="w-1.5 h-1.5 rounded-full mr-2 {{ request()->routeIs('gp-clusters.dashboard') ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
+                    <span>Cluster Dashboard</span>
+                </a>
+                @can('create', \App\Models\GpCluster::class)
+                <a href="{{ route('gp-clusters.create') }}"
+                    class="flex items-center px-3 py-1.5 rounded-lg text-[12px] font-medium transition {{ request()->routeIs('gp-clusters.create') ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
+                    <span class="w-1.5 h-1.5 rounded-full mr-2 {{ request()->routeIs('gp-clusters.create') ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
+                    <span>Cluster Creation</span>
+                </a>
+                <a href="{{ route('gp-clusters.auto-generate') }}"
+                    class="flex items-center px-3 py-1.5 rounded-lg text-[12px] font-medium transition {{ request()->routeIs('gp-clusters.auto-generate*') ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
+                    <span class="w-1.5 h-1.5 rounded-full mr-2 {{ request()->routeIs('gp-clusters.auto-generate*') ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
+                    <span>Auto Generate</span>
+                </a>
+                @endcan
+                <a href="{{ route('gp-clusters.index') }}"
+                    class="flex items-center px-3 py-1.5 rounded-lg text-[12px] font-medium transition {{ request()->routeIs('gp-clusters.index', 'gp-clusters.show', 'gp-clusters.edit') ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
+                    <span class="w-1.5 h-1.5 rounded-full mr-2 {{ request()->routeIs('gp-clusters.index', 'gp-clusters.show', 'gp-clusters.edit') ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
+                    <span>Cluster List</span>
+                </a>
+                <a href="{{ route('gp-clusters.assignments') }}"
+                    class="flex items-center px-3 py-1.5 rounded-lg text-[12px] font-medium transition {{ request()->routeIs('gp-clusters.assignments') ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
+                    <span class="w-1.5 h-1.5 rounded-full mr-2 {{ request()->routeIs('gp-clusters.assignments') ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
+                    <span>GP Assignment</span>
+                </a>
+                <a href="{{ route('gp-clusters.reports') }}"
+                    class="flex items-center px-3 py-1.5 rounded-lg text-[12px] font-medium transition {{ request()->routeIs('gp-clusters.reports') ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
+                    <span class="w-1.5 h-1.5 rounded-full mr-2 {{ request()->routeIs('gp-clusters.reports') ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
+                    <span>Cluster Reports</span>
+                </a>
+                @can('configureTargets', \App\Models\GpCluster::class)
+                <a href="{{ route('gp-clusters.config') }}"
+                    class="flex items-center px-3 py-1.5 rounded-lg text-[12px] font-medium transition {{ request()->routeIs('gp-clusters.config') ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900' }}">
+                    <span class="w-1.5 h-1.5 rounded-full mr-2 {{ request()->routeIs('gp-clusters.config') ? 'bg-blue-600' : 'bg-slate-300' }}"></span>
+                    <span>Cluster Configuration</span>
+                </a>
+                @endcan
+            </div>
+        </div>
+        @endcan
 
         <!-- Independent Field Verifications -->
         @can('field-verifications.view')

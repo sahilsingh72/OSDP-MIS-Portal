@@ -4,12 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\AuditLog;
 use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class RolePermissionManagementTest extends TestCase
 {
+    use DatabaseTransactions;
     /**
      * Test guest cannot access role management.
      */

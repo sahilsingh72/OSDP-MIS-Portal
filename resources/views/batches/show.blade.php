@@ -46,7 +46,18 @@
                         <span>Tier: <strong class="text-slate-800">{{ $batch->tier?->name ?? 'N/A' }}</strong></span>
                         <span class="text-slate-300">•</span>
                         <span>District: <strong class="text-slate-800">{{ $batch->district?->name ?? 'State Level' }}</strong></span>
-                        @if($batch->block)
+                        @if($batch->gpCluster)
+                            <span class="text-slate-300">•</span>
+                            <span>GP Cluster:
+                                @can('view', $batch->gpCluster)
+                                    <a href="{{ route('gp-clusters.show', $batch->gpCluster) }}" class="font-bold text-indigo-700 hover:underline font-mono">
+                                        {{ $batch->gpCluster->cluster_code }}
+                                    </a>
+                                @else
+                                    <strong class="text-slate-800 font-mono">{{ $batch->gpCluster->cluster_code }}</strong>
+                                @endcan
+                            </span>
+                        @elseif($batch->block)
                             <span class="text-slate-300">•</span>
                             <span>Block: <strong class="text-slate-800">{{ $batch->block->name }}</strong></span>
                         @endif
@@ -269,6 +280,32 @@
                         @endforeach
                     </div>
                 </div>
+
+                @if($batch->gpCluster || $batch->clusterGps->isNotEmpty())
+                <!-- Linked GP Cluster & Covered GPs (View Only) -->
+                <div class="mt-4 pt-4 border-t border-slate-100">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <span class="text-slate-400 text-xs font-medium">
+                            GP Cluster &amp; Assigned Gram Panchayats (View Only)
+                        </span>
+                        @if($batch->gpCluster)
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                {{ $batch->gpCluster->cluster_code }} &mdash; {{ $batch->gpCluster->cluster_name }}
+                            </span>
+                        @endif
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                        @foreach($batch->clusterGps as $gp)
+                            <span class="px-2.5 py-1 rounded-lg bg-indigo-50/70 text-indigo-900 text-[11px] font-semibold border border-indigo-200/80">
+                                {{ $gp->name }}
+                                @if($gp->block)
+                                    <span class="text-indigo-500 font-normal">({{ $gp->block->name }})</span>
+                                @endif
+                            </span>
+                        @endforeach
+                    </div>
+                </div>
+                @endif
             </div>
 
             <!-- Training Summary-->

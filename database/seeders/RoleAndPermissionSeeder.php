@@ -56,6 +56,9 @@ class RoleAndPermissionSeeder extends Seeder
             'feedback.manage',
             'assessments.view',
             'assessments.manage',
+            'gp-clusters.view',
+            'gp-clusters.manage',
+            'gp-clusters.configure',
             'settings.manage',
         ];
 
@@ -80,6 +83,7 @@ class RoleAndPermissionSeeder extends Seeder
             'field-verifications.view',
             'feedback.view',
             'assessments.view',
+            'gp-clusters.view',
             'trainers.view',
             'reports.view',
             'reports.export',
@@ -112,6 +116,9 @@ class RoleAndPermissionSeeder extends Seeder
             'feedback.manage',
             'assessments.view',
             'assessments.manage',
+            'gp-clusters.view',
+            'gp-clusters.manage',
+            'gp-clusters.configure',
             'evidence.view',
             'evidence.upload',
             'evidence.download',
@@ -143,6 +150,8 @@ class RoleAndPermissionSeeder extends Seeder
             'feedback.manage',
             'assessments.view',
             'assessments.manage',
+            'gp-clusters.view',
+            'gp-clusters.manage',
             'evidence.view',
             'evidence.upload',
             'evidence.download',
@@ -165,6 +174,7 @@ class RoleAndPermissionSeeder extends Seeder
             'feedback.manage',
             'assessments.view',
             'assessments.manage',
+            'gp-clusters.view',
             'evidence.view',
             'evidence.upload',
             'evidence.download',
@@ -185,6 +195,7 @@ class RoleAndPermissionSeeder extends Seeder
             'field-verifications.create',
             'feedback.view',
             'assessments.view',
+            'gp-clusters.view',
             'reports.view',
         ]);
 

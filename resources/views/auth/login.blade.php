@@ -28,7 +28,18 @@
         <div class="mt-1 relative">
             <input id="password" name="password" type="password" autocomplete="current-password" required
                 placeholder="••••••••••••"
-                class="block w-full rounded-xl bg-slate-50 border border-slate-300 px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 shadow-sm focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none transition">
+                class="block w-full rounded-xl bg-slate-50 border border-slate-300 pl-4 pr-11 py-2.5 text-sm text-slate-900 placeholder-slate-400 shadow-sm focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none transition">
+            <button type="button" onclick="togglePasswordVisibility()"
+                aria-label="Toggle password visibility"
+                class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-600 focus:outline-none cursor-pointer transition">
+                <svg id="eye_open_icon" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+                <svg id="eye_closed_icon" class="w-5 h-5 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.584 10.587a2 2 0 002.828 2.826M9.878 5.08A9.956 9.956 0 0112 5c4.478 0 8.268 2.943 9.543 7a9.97 9.97 0 01-2.517 4.043m-3.218 1.946A9.956 9.956 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.659-3.04" />
+                </svg>
+            </button>
         </div>
     </div>
 
@@ -84,6 +95,17 @@
     function fillCredentials(email) {
         document.getElementById('email').value = email;
         document.getElementById('password').value = 'Admin@12345';
+    }
+
+    function togglePasswordVisibility() {
+        const input = document.getElementById('password');
+        const eyeOpen = document.getElementById('eye_open_icon');
+        const eyeClosed = document.getElementById('eye_closed_icon');
+        const showing = input.type === 'text';
+
+        input.type = showing ? 'password' : 'text';
+        eyeOpen.classList.toggle('hidden', !showing);
+        eyeClosed.classList.toggle('hidden', showing);
     }
 </script>
 @endsection

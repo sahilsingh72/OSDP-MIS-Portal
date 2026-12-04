@@ -34,6 +34,7 @@ class TrainingBatch extends Model
         'training_tier_id',
         'district_id',
         'block_id',
+        'gp_cluster_id',
         'venue_id',
         'scheduled_date',
         'start_time',
@@ -79,6 +80,11 @@ class TrainingBatch extends Model
     public function block(): BelongsTo
     {
         return $this->belongsTo(Block::class);
+    }
+
+    public function gpCluster(): BelongsTo
+    {
+        return $this->belongsTo(GpCluster::class, 'gp_cluster_id');
     }
 
     public function venue(): BelongsTo
