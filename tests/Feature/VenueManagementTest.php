@@ -7,10 +7,13 @@ use App\Models\District;
 use App\Models\TrainingBatch;
 use App\Models\User;
 use App\Models\Venue;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
 
 class VenueManagementTest extends TestCase
 {
+    use DatabaseTransactions;
+
     /**
      * Unauthenticated guest users must be redirected to login.
      */
@@ -57,6 +60,10 @@ class VenueManagementTest extends TestCase
      */
     public function test_district_coordinator_cannot_create_or_modify_venues(): void
     {
+        $dcRole = \Spatie\Permission\Models\Role::findByName('district-coordinator');
+        $dcRole->revokePermissionTo(['master-data.manage', 'venues.create', 'venues.edit']);
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
         $dc = User::where('email', 'dc.khordha@osdp.gov.in')->first();
         $this->assertNotNull($dc);
 
@@ -243,5 +250,89 @@ class VenueManagementTest extends TestCase
 
         // Cleanup
         Venue::where('name', 'PMU Advanced IT Training Complex')->delete();
+    }
+
+    /**
+     * DLC granted separate venues.create and venues.edit permissions can create and edit venues within their assigned district only.
+     */
+    public function test_dlc_with_separate_venue_create_and_edit_permissions_can_create_and_edit_within_assigned_district(): void
+    {
+        $khordha = District::where('code', 'KHD')->firstOrFail();
+        $cuttack = District::where('code', 'CTC')->firstOrFail();
+
+        $khdVenue = Venue::create([
+            'district_id' => $khordha->id,
+            'name' => 'Existing Khordha Hall ' . uniqid(),
+            'capacity' => 40,
+            'is_active' => true,
+        ]);
+
+        $ctcVenue = Venue::create([
+            'district_id' => $cuttack->id,
+            'name' => 'Existing Cuttack Hall ' . uniqid(),
+            'capacity' => 40,
+            'is_active' => true,
+        ]);
+
+        $dcRole = \Spatie\Permission\Models\Role::findByName('district-coordinator');
+        $dcRole->revokePermissionTo(['master-data.manage', 'venues.create', 'venues.edit']);
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $dc = User::factory()->create(['is_active' => true, 'district_id' => $khordha->id]);
+        $dc->assignRole('district-coordinator');
+        $dc->assignedDistricts()->sync([$khordha->id]);
+
+        // 1. Grant only venues.create -> can open create form & add Khordha venue, cannot edit existing venue or create in Cuttack
+        $dc->givePermissionTo('venues.create');
+
+        $this->actingAs($dc)->get('/master-data')->assertOk()->assertSee('Add Venue');
+        $this->actingAs($dc)->get('/venues/create')->assertOk();
+        $this->actingAs($dc)->get("/venues/{$khdVenue->id}/edit")->assertForbidden();
+
+        $this->actingAs($dc)->post('/venues', [
+            'name' => 'DLC Outside District Venue',
+            'district_id' => $cuttack->id,
+            'capacity' => 50,
+        ])->assertForbidden();
+
+        $this->actingAs($dc)->post('/venues', [
+            'name' => 'DLC Khordha Created Venue',
+            'district_id' => $khordha->id,
+            'capacity' => 55,
+        ])->assertRedirect('/master-data');
+
+        $this->assertDatabaseHas('venues', [
+            'name' => 'DLC Khordha Created Venue',
+            'district_id' => $khordha->id,
+        ]);
+
+        // 2. Grant venues.edit -> can edit Khordha venue, still forbidden on Cuttack venue
+        $dc->givePermissionTo('venues.edit');
+
+        $this->actingAs($dc)->get("/venues/{$khdVenue->id}/edit")->assertOk();
+        $masterDataResp = $this->actingAs($dc)->get('/master-data')->assertOk();
+        $masterDataResp->assertSee($khdVenue->name);
+        $masterDataResp->assertSee(route('venues.edit', $khdVenue));
+        $masterDataResp->assertDontSee($ctcVenue->name);
+
+        $this->actingAs($dc)->put("/venues/{$khdVenue->id}", [
+            'name' => 'Updated Khordha Hall Name',
+            'district_id' => $khordha->id,
+            'capacity' => 70,
+            'is_active' => '1',
+        ])->assertRedirect('/master-data');
+
+        $this->assertDatabaseHas('venues', [
+            'id' => $khdVenue->id,
+            'name' => 'Updated Khordha Hall Name',
+            'capacity' => 70,
+        ]);
+
+        $this->actingAs($dc)->get("/venues/{$ctcVenue->id}/edit")->assertForbidden();
+        $this->actingAs($dc)->put("/venues/{$ctcVenue->id}", [
+            'name' => 'Tampered Cuttack',
+            'district_id' => $cuttack->id,
+            'capacity' => 70,
+        ])->assertForbidden();
     }
 }

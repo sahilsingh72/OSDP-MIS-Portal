@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -180,6 +181,45 @@ class User extends Authenticatable
     public function isAssignedToDistrict(int $districtId): bool
     {
         return $this->assignedDistricts()->where('districts.id', $districtId)->exists();
+    }
+
+    /**
+     * Return authorized district IDs for district-scoped users, or null for statewide roles.
+     *
+     * @return array<int, int>|null
+     */
+    public function accessibleDistrictIds(): ?array
+    {
+        if ($this->hasRole(['super-admin', 'pmu', 'ocac'])) {
+            return null;
+        }
+
+        $ids = $this->assignedDistricts()->pluck('districts.id')->map(fn ($id) => (int) $id)->toArray();
+        if ($this->district_id && !in_array((int) $this->district_id, $ids, true)) {
+            $ids[] = (int) $this->district_id;
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Scope users belonging to any of the given districts via home district,
+     * user_districts pivot, or linked FieldTrainer profile.
+     *
+     * @param  array<int, int>  $districtIds
+     */
+    public function scopeInDistricts(Builder $query, array $districtIds): Builder
+    {
+        $ids = array_values(array_unique(array_map('intval', $districtIds)));
+        if (empty($ids)) {
+            $ids = [-1];
+        }
+
+        return $query->where(function (Builder $q) use ($ids) {
+            $q->whereIn('district_id', $ids)
+                ->orWhereHas('assignedDistricts', fn (Builder $dq) => $dq->whereIn('districts.id', $ids))
+                ->orWhereHas('fieldTrainer', fn (Builder $fq) => $fq->whereIn('district_id', $ids));
+        });
     }
 
     /**

@@ -16,7 +16,7 @@
             </div>
             <div class="mt-3">
                 <span class="text-3xl font-extrabold text-slate-900 group-hover:text-blue-600 transition">{{ number_format($totalBatches) }}</span>
-                <span class="text-xs text-slate-500 ml-1">/ {{ $activePlan ? number_format($activePlan->target_batches) : '2,149' }} target</span>
+                <!-- <span class="text-xs text-slate-500 ml-1">/ {{ number_format($targetBatches) }} target</span> -->
             </div>
             <div class="mt-2 text-xs text-slate-500 flex items-center justify-between">
                 <span>{{ $scheduledBatches }} Scheduled</span>

@@ -5,6 +5,9 @@
     $openCreateOnLoad = $errors->any() && old('_form_mode') === 'create';
     $openEditOnLoad = $errors->any() && old('_form_mode') === 'edit';
     $defaultVenueMode = $totVenues->isNotEmpty() ? 'existing' : 'new';
+    $defaultDistrictId = auth()->user()?->hasRole('district-coordinator') && $districts->isNotEmpty()
+        ? (string) $districts->first()->id
+        : '';
 @endphp
 <div class="space-y-6"
     x-data="{
@@ -15,7 +18,7 @@
             batch_code: {{ \Illuminate\Support\Js::from((string) ($openCreateOnLoad ? old('batch_code', $suggestedCode) : $suggestedCode)) }},
             title: {{ \Illuminate\Support\Js::from((string) ($openCreateOnLoad ? old('title', '') : '')) }},
             training_date: {{ \Illuminate\Support\Js::from((string) ($openCreateOnLoad ? old('training_date', date('Y-m-d')) : date('Y-m-d'))) }},
-            district_id: {{ \Illuminate\Support\Js::from((string) ($openCreateOnLoad ? old('district_id', '') : '')) }},
+            district_id: {{ \Illuminate\Support\Js::from((string) ($openCreateOnLoad ? old('district_id', $defaultDistrictId) : $defaultDistrictId)) }},
             venue_mode: {{ \Illuminate\Support\Js::from((string) ($openCreateOnLoad ? old('venue_mode', $defaultVenueMode) : $defaultVenueMode)) }},
             tot_venue_id: {{ \Illuminate\Support\Js::from((string) ($openCreateOnLoad ? old('tot_venue_id', '') : '')) }},
             venue_name: {{ \Illuminate\Support\Js::from((string) ($openCreateOnLoad ? old('venue_name', '') : '')) }},

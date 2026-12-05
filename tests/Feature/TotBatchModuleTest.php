@@ -141,7 +141,7 @@ class TotBatchModuleTest extends TestCase
         $badExisting->assertSessionHasErrors('tot_venue_id');
     }
 
-    public function test_only_super_admin_and_pmu_can_create_edit_and_delete_tot_batches(): void
+    public function test_permitted_roles_including_dlc_can_create_edit_and_delete_scoped_tot_batches(): void
     {
         $code1 = 'TOT-SA-' . rand(100, 999);
         $saCreate = $this->actingAs($this->superAdmin)->post(route('trainers.tot.store'), [
@@ -179,28 +179,95 @@ class TotBatchModuleTest extends TestCase
         $this->assertEquals('SIRD Annex Hall B', $pmuBatch->fresh()->venue_name);
         $this->assertEquals(TotBatch::STATUS_COMPLETED, $pmuBatch->fresh()->status);
 
-        // DLC, OCAC, and Field Trainer cannot create, update, or delete TOT batches
-        foreach ([$this->dlc, $this->ocac] as $readOnlyUser) {
-            $this->actingAs($readOnlyUser)->post(route('trainers.tot.store'), [
-                'batch_code' => 'TOT-FORBID-' . rand(100, 999),
-                'training_date' => now()->toDateString(),
-                'venue_name' => 'Unauthorized Hall',
-            ])->assertForbidden();
+        // Check UI shows Create TOT Batch option to DLC when permitted
+        $dlcIndexRes = $this->actingAs($this->dlc)->get(route('trainers.tot.index'));
+        $dlcIndexRes->assertOk()->assertSee('Create TOT Batch');
 
-            $this->actingAs($readOnlyUser)->put(route('trainers.tot.update', $batch), [
-                'batch_code' => $code1,
-                'training_date' => now()->toDateString(),
-                'venue_name' => 'Hacked Hall',
-            ])->assertForbidden();
+        // DLC can create, update, and delete TOT batch in their assigned district
+        $codeDlc = 'TOT-DLC-' . rand(100, 999);
+        $dlcCreate = $this->actingAs($this->dlc)->post(route('trainers.tot.store'), [
+            'batch_code' => $codeDlc,
+            'title' => 'District Master Trainer TOT',
+            'training_date' => now()->toDateString(),
+            'venue_name' => 'Khordha Collectorate Hall',
+            'district_id' => $this->district->id,
+        ]);
+        $dlcBatch = TotBatch::where('batch_code', $codeDlc)->firstOrFail();
+        $dlcCreate->assertRedirect(route('trainers.tot.show', $dlcBatch));
 
-            $this->actingAs($readOnlyUser)->delete(route('trainers.tot.destroy', $batch))
-                ->assertForbidden();
+        $dlcUpdate = $this->actingAs($this->dlc)->put(route('trainers.tot.update', $dlcBatch), [
+            'batch_code' => $codeDlc,
+            'title' => 'Updated DLC TOT',
+            'training_date' => now()->toDateString(),
+            'venue_name' => 'Khordha Updated Hall',
+            'district_id' => $this->district->id,
+            'status' => TotBatch::STATUS_COMPLETED,
+        ]);
+        $dlcUpdate->assertRedirect();
+        $this->assertEquals('Khordha Updated Hall', $dlcBatch->fresh()->venue_name);
+
+        // DLC CANNOT create a TOT batch in another unassigned district
+        $otherDistrict = District::where('id', '!=', $this->district->id)->first();
+        if ($otherDistrict) {
+            $this->actingAs($this->dlc)->post(route('trainers.tot.store'), [
+                'batch_code' => 'TOT-DLC-OTHER-' . rand(100, 999),
+                'training_date' => now()->toDateString(),
+                'venue_name' => 'Outside Hall',
+                'district_id' => $otherDistrict->id,
+            ])->assertForbidden();
         }
+
+        // DLC CANNOT modify PMU's state-level batch (district_id = null)
+        $this->actingAs($this->dlc)->put(route('trainers.tot.update', $pmuBatch), [
+            'batch_code' => $code2,
+            'training_date' => now()->toDateString(),
+            'venue_name' => 'Unauthorized State Override',
+        ])->assertForbidden();
+
+        // Revoking tot.manage hides Create TOT Batch for DLC and returns 403 on write routes
+        $dlcRole = \Spatie\Permission\Models\Role::findByName('district-coordinator');
+        $dlcRole->revokePermissionTo('tot.manage');
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->actingAs($this->dlc)->get(route('trainers.tot.index'))
+            ->assertOk()
+            ->assertDontSee('Create TOT Batch');
+
+        $this->actingAs($this->dlc)->post(route('trainers.tot.store'), [
+            'batch_code' => 'TOT-REVOKED-' . rand(100, 999),
+            'training_date' => now()->toDateString(),
+            'venue_name' => 'No Perm Hall',
+            'district_id' => $this->district->id,
+        ])->assertForbidden();
+
+        // Re-grant tot.manage for transaction cleanup consistency
+        $dlcRole->givePermissionTo('tot.manage');
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        // OCAC (read-only) and Field Trainer cannot create, update, or delete TOT batches
+        $this->actingAs($this->ocac)->post(route('trainers.tot.store'), [
+            'batch_code' => 'TOT-FORBID-' . rand(100, 999),
+            'training_date' => now()->toDateString(),
+            'venue_name' => 'Unauthorized Hall',
+        ])->assertForbidden();
+
+        $this->actingAs($this->ocac)->put(route('trainers.tot.update', $batch), [
+            'batch_code' => $code1,
+            'training_date' => now()->toDateString(),
+            'venue_name' => 'Hacked Hall',
+        ])->assertForbidden();
+
+        $this->actingAs($this->ocac)->delete(route('trainers.tot.destroy', $batch))
+            ->assertForbidden();
 
         $trainer = $this->createFieldTrainer('NonAdmin');
         $this->actingAs($trainer->user)->get(route('trainers.tot.index'))->assertForbidden();
 
-        // Super Admin can delete
+        // DLC & Super Admin can delete batches in their scope
+        $this->actingAs($this->dlc)->delete(route('trainers.tot.destroy', $dlcBatch))
+            ->assertRedirect(route('trainers.tot.index'));
+        $this->assertDatabaseMissing('tot_batches', ['id' => $dlcBatch->id]);
+
         $this->actingAs($this->superAdmin)->delete(route('trainers.tot.destroy', $pmuBatch))
             ->assertRedirect(route('trainers.tot.index'));
         $this->assertDatabaseMissing('tot_batches', ['id' => $pmuBatch->id]);
@@ -219,12 +286,18 @@ class TotBatchModuleTest extends TestCase
             'created_by' => $this->pmu->id,
         ]);
 
-        // DLC cannot enroll trainers
+        // DLC can enroll a trainer belonging to their district into their district batch
         $this->actingAs($this->dlc)->post(route('trainers.tot.enroll', $batch), [
             'trainer_ids' => [$t1->id],
+        ])->assertRedirect();
+        $this->assertEquals(1, TotBatchTrainer::where('tot_batch_id', $batch->id)->count());
+
+        // OCAC cannot enroll trainers
+        $this->actingAs($this->ocac)->post(route('trainers.tot.enroll', $batch), [
+            'trainer_ids' => [$t2->id],
         ])->assertForbidden();
 
-        // PMU enrolls t1 & t2
+        // PMU enrolls t1 & t2 (skips t1 duplicate)
         $res = $this->actingAs($this->pmu)->post(route('trainers.tot.enroll', $batch), [
             'trainer_ids' => [$t1->id, $t2->id],
         ]);
@@ -332,12 +405,18 @@ class TotBatchModuleTest extends TestCase
             'is_present' => false,
         ]);
 
-        // DLC cannot mark attendance
-        $this->actingAs($this->dlc)->post(route('trainers.tot.attendance', $batch), [
+        // OCAC cannot mark attendance; DLC can mark attendance for their district batch
+        $this->actingAs($this->ocac)->post(route('trainers.tot.attendance', $batch), [
             'attendance' => [
                 $e1->id => ['is_present' => '1'],
             ],
         ])->assertForbidden();
+
+        $this->actingAs($this->dlc)->post(route('trainers.tot.attendance', $batch), [
+            'attendance' => [
+                $e1->id => ['is_present' => '1'],
+            ],
+        ])->assertRedirect();
 
         // Super Admin marks 1-day attendance and completes batch
         $saveRes = $this->actingAs($this->superAdmin)->post(route('trainers.tot.attendance', $batch), [
@@ -373,17 +452,18 @@ class TotBatchModuleTest extends TestCase
         $showRes->assertSee('attendanceDistrictId', false);
         $showRes->assertSee('Search field trainer by name, phone, email, or designation...');
 
-        // OCAC & DLC can view in read-only mode without Save button, and still use attendance filters
+        // OCAC can view in read-only mode without Save button, and still use attendance filters
         $ocacRes = $this->actingAs($this->ocac)->get(route('trainers.tot.show', $batch));
         $ocacRes->assertOk();
         $ocacRes->assertSee('DRDA Conference Room');
         $ocacRes->assertSee('attendanceSearch', false);
         $ocacRes->assertDontSee('Save 1-Day Trainer Attendance');
 
+        // DLC sees full management controls & attendance button on their own district batch
         $dlcRes = $this->actingAs($this->dlc)->get(route('trainers.tot.show', $batch));
         $dlcRes->assertOk();
         $dlcRes->assertSee($t1->name);
-        $dlcRes->assertDontSee('Save 1-Day Trainer Attendance');
+        $dlcRes->assertSee('Save 1-Day Trainer Attendance');
 
         // Trainers Directory shows TOT batch status badge
         $dirRes = $this->actingAs($this->superAdmin)->get(route('trainers.index', ['search' => $t1->email]));

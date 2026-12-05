@@ -4,11 +4,15 @@ namespace Tests\Feature;
 
 use App\Models\District;
 use App\Models\TrainingBatch;
+use App\Models\TrainingPlan;
+use App\Models\TrainingTier;
 use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
 
 class AuthorizationAndScopingTest extends TestCase
 {
+    use DatabaseTransactions;
     /**
      * Test guest cannot access protected batch management routes.
      */
@@ -100,5 +104,72 @@ class AuthorizationAndScopingTest extends TestCase
         $responseShow = $this->actingAs($trainer)->get("/batches/{$batch->id}");
         $responseShow->assertStatus(200);
         $responseShow->assertDontSee(route('batches.edit', $batch));
+    }
+
+    /**
+     * Test Master Data Training Tiers Hierarchy counts show state totals only for Admin/PMU/OCAC
+     * and district-only totals for district-level users.
+     */
+    public function test_master_data_training_tiers_hierarchy_is_scoped_by_district_except_state_roles(): void
+    {
+        $admin = User::role('super-admin')->firstOrFail();
+        $pmu = User::role('pmu')->firstOrFail();
+        $ocac = User::role('ocac')->firstOrFail();
+
+        $khordha = District::where('code', 'KHD')->firstOrFail();
+        $cuttack = District::where('code', 'CTC')->firstOrFail();
+        $tier = TrainingTier::where('code', 'block')->firstOrFail();
+        $plan = TrainingPlan::where('status', 'active')->firstOrFail();
+
+        $beforeTotal = TrainingBatch::where('training_tier_id', $tier->id)->count();
+        $beforeKhd = TrainingBatch::where('training_tier_id', $tier->id)->where('district_id', $khordha->id)->count();
+
+        TrainingBatch::create([
+            'batch_code' => 'TEST-MD-KHD-' . uniqid(),
+            'training_plan_id' => $plan->id,
+            'training_tier_id' => $tier->id,
+            'district_id' => $khordha->id,
+            'scheduled_date' => now()->addDays(2)->toDateString(),
+            'status' => 'scheduled',
+            'planned_participants' => 30,
+        ]);
+
+        TrainingBatch::create([
+            'batch_code' => 'TEST-MD-CTC-' . uniqid(),
+            'training_plan_id' => $plan->id,
+            'training_tier_id' => $tier->id,
+            'district_id' => $cuttack->id,
+            'scheduled_date' => now()->addDays(3)->toDateString(),
+            'status' => 'scheduled',
+            'planned_participants' => 30,
+        ]);
+
+        // State roles see all batches (+2) and all 30 Districts of Odisha
+        foreach ([$admin, $pmu, $ocac] as $stateUser) {
+            $resp = $this->actingAs($stateUser)->get(route('master-data.index'))->assertOk();
+            $tiers = $resp->viewData('tiers')->keyBy('id');
+            $this->assertEquals($beforeTotal + 2, $tiers->get($tier->id)->batches_count);
+            $this->assertCount(30, $resp->viewData('districts'));
+            $resp->assertSee('All State Data');
+            $resp->assertSee('Districts of Odisha (30 Administrative Units)');
+        }
+
+        // District Coordinator & Field Monitor/Trainer in Khordha see ONLY Khordha count (+1) and ONLY Khordha district
+        $dcKhordha = User::where('email', 'dc.khordha@osdp.gov.in')->firstOrFail();
+        $trainerKhordha = User::factory()->create(['is_active' => true, 'district_id' => $khordha->id]);
+        $trainerKhordha->assignRole('field-trainer');
+        $trainerKhordha->givePermissionTo('master-data.view');
+
+        foreach ([$dcKhordha, $trainerKhordha] as $districtUser) {
+            $resp = $this->actingAs($districtUser)->get(route('master-data.index'))->assertOk();
+            $tiers = $resp->viewData('tiers')->keyBy('id');
+            $districtsView = $resp->viewData('districts');
+            $this->assertEquals($beforeKhd + 1, $tiers->get($tier->id)->batches_count);
+            $this->assertCount(1, $districtsView);
+            $this->assertEquals($khordha->id, $districtsView->first()->id);
+            $resp->assertSee($khordha->name . ' District');
+            $resp->assertSee('Assigned District Overview');
+            $resp->assertDontSee('30 Districts of Odisha');
+        }
     }
 }

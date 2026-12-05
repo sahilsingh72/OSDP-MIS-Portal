@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\District;
 use App\Models\FieldTrainer;
 use App\Models\FieldVerification;
+use App\Models\GpClusterTarget;
 use App\Models\TrainingBatch;
 use App\Models\TrainingPlan;
 use App\Models\TrainingTier;
@@ -96,8 +97,18 @@ class DashboardController extends Controller
             $recentAudits = AuditLog::with('user')->latest()->limit(5)->get();
         }
 
-        // Active training plan
+        // Active training plan & role-scoped batch target (whole state for Admin/PMU/OCAC; assigned district(s) otherwise)
         $activePlan = TrainingPlan::where('status', 'active')->first();
+        $userDistrictIds = $user->accessibleDistrictIds();
+        if ($userDistrictIds === null) {
+            $targetBatches = $activePlan ? (int) $activePlan->target_batches : 2149;
+        } else {
+            $targetBatches = !empty($userDistrictIds)
+                ? (int) GpClusterTarget::whereIn('district_id', $userDistrictIds)
+                    ->selectRaw('COALESCE(SUM(district_level_batches + block_level_batches + total_target_clusters), 0) as total')
+                    ->value('total')
+                : 0;
+        }
 
         // Calendar training events scoped to user authority
         $calendarBatches = (clone $batchQuery)
@@ -163,6 +174,7 @@ class DashboardController extends Controller
             'avgFeedbackScore',
             'recentAudits',
             'activePlan',
+            'targetBatches',
             'calendarBatches'
         ));
     }

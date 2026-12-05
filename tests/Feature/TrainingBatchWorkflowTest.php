@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\District;
+use App\Models\FieldTrainer;
 use App\Models\TrainingBatch;
 use App\Models\TrainingModule;
 use App\Models\TrainingTier;
@@ -449,5 +450,151 @@ class TrainingBatchWorkflowTest extends TestCase
             'email' => 'unauth@gov.in',
         ]);
         $postNoPerm->assertStatus(403);
+    }
+
+    /**
+     * Test DLC only sees and can deploy trainers from their own assigned district during batch create/edit and via trainer API.
+     */
+    public function test_dlc_only_sees_and_deploys_own_district_trainers_during_batch_create_and_edit(): void
+    {
+        $khordha = District::where('code', 'KHD')->firstOrFail();
+        $cuttack = District::where('code', 'CTC')->firstOrFail();
+        $tier = TrainingTier::where('code', 'district')->firstOrFail();
+        $modules = TrainingModule::pluck('id')->toArray();
+
+        $dc = User::factory()->create(['is_active' => true, 'district_id' => $khordha->id]);
+        $dc->assignRole('district-coordinator');
+        $dc->assignedDistricts()->sync([$khordha->id]);
+        $dc->givePermissionTo(['batches.view', 'batches.create', 'batches.update']);
+
+        // Trainer A linked via user_districts pivot (like FieldTrainerController::store)
+        $khordhaTrainerPivot = User::factory()->create([
+            'name' => 'Khordha Pivot Trainer ' . uniqid(),
+            'district_id' => null,
+            'is_active' => true,
+        ]);
+        $khordhaTrainerPivot->assignRole('field-trainer');
+        $khordhaTrainerPivot->assignedDistricts()->sync([$khordha->id]);
+
+        // Trainer B linked via field_trainers profile district_id
+        $khordhaTrainerProfile = User::factory()->create([
+            'name' => 'Khordha Profile Trainer ' . uniqid(),
+            'district_id' => null,
+            'is_active' => true,
+        ]);
+        $khordhaTrainerProfile->assignRole('field-trainer');
+        FieldTrainer::create([
+            'user_id' => $khordhaTrainerProfile->id,
+            'name' => $khordhaTrainerProfile->name,
+            'email' => $khordhaTrainerProfile->email,
+            'phone' => '98' . str_pad((string) random_int(10000000, 99999999), 8, '0', STR_PAD_LEFT),
+            'designation' => 'Master Trainer',
+            'department' => 'OSDP',
+            'district_id' => $khordha->id,
+            'is_active' => true,
+        ]);
+
+        // Trainer C belonging to Cuttack
+        $cuttackTrainer = User::factory()->create([
+            'name' => 'Cuttack Outside Trainer ' . uniqid(),
+            'district_id' => $cuttack->id,
+            'is_active' => true,
+        ]);
+        $cuttackTrainer->assignRole('field-trainer');
+        $cuttackTrainer->assignedDistricts()->sync([$cuttack->id]);
+
+        // 1. Create form as DLC shows only own district trainers
+        $createResponse = $this->actingAs($dc)->get('/batches/create');
+        $createResponse->assertOk()
+            ->assertSee($khordhaTrainerPivot->name)
+            ->assertSee($khordhaTrainerProfile->name)
+            ->assertDontSee($cuttackTrainer->name);
+
+        // 2. Reject storing batch with out-of-district primary trainer or co-trainer
+        $basePayload = [
+            'training_tier_id' => $tier->id,
+            'district_id' => $khordha->id,
+            'scheduled_date' => Carbon::tomorrow()->toDateString(),
+            'start_time' => '10:00',
+            'end_time' => '17:00',
+            'planned_participants' => 30,
+            'modules' => $modules,
+            'remarks' => 'DLC Scoped Trainer Test Batch ' . uniqid(),
+        ];
+
+        $this->actingAs($dc)->post('/batches', array_merge($basePayload, [
+            'primary_trainer_id' => $cuttackTrainer->id,
+        ]))->assertSessionHasErrors('primary_trainer_id');
+
+        $this->actingAs($dc)->post('/batches', array_merge($basePayload, [
+            'primary_trainer_id' => $khordhaTrainerPivot->id,
+            'co_trainer_id' => $cuttackTrainer->id,
+        ]))->assertSessionHasErrors('co_trainer_id');
+
+        // 3. Valid store with own-district primary & co-trainer succeeds
+        $this->actingAs($dc)->post('/batches', array_merge($basePayload, [
+            'primary_trainer_id' => $khordhaTrainerPivot->id,
+            'co_trainer_id' => $khordhaTrainerProfile->id,
+        ]))->assertRedirect('/batches');
+
+        $batch = TrainingBatch::where('remarks', $basePayload['remarks'])->firstOrFail();
+
+        // 4. Edit form as DLC shows only own district trainers
+        $editResponse = $this->actingAs($dc)->get("/batches/{$batch->id}/edit");
+        $editResponse->assertOk()
+            ->assertSee($khordhaTrainerPivot->name)
+            ->assertSee($khordhaTrainerProfile->name)
+            ->assertDontSee($cuttackTrainer->name);
+
+        // 5. Reject updating batch with out-of-district trainer
+        $this->actingAs($dc)->put("/batches/{$batch->id}", [
+            'training_tier_id' => $tier->id,
+            'district_id' => $khordha->id,
+            'scheduled_date' => Carbon::tomorrow()->toDateString(),
+            'start_time' => '10:00',
+            'end_time' => '17:00',
+            'status' => TrainingBatch::STATUS_SCHEDULED,
+            'planned_participants' => 30,
+            'primary_trainer_id' => $cuttackTrainer->id,
+            'modules' => $modules,
+        ])->assertSessionHasErrors('primary_trainer_id');
+
+        // 6. API endpoint enforces district scoping for DLC and dynamic district filtering for statewide users
+        $this->actingAs($dc)->getJson('/api/trainers')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $khordhaTrainerPivot->id])
+            ->assertJsonFragment(['id' => $khordhaTrainerProfile->id])
+            ->assertJsonMissing(['id' => $cuttackTrainer->id]);
+
+        $this->actingAs($dc)->getJson("/api/trainers?district_id={$cuttack->id}")
+            ->assertOk()
+            ->assertExactJson([]);
+
+        $pmu = User::where('email', 'pmu@osdp.gov.in')->firstOrFail();
+        $this->actingAs($pmu)->getJson("/api/trainers?district_id={$cuttack->id}")
+            ->assertOk()
+            ->assertJsonFragment(['id' => $cuttackTrainer->id])
+            ->assertJsonMissing(['id' => $khordhaTrainerPivot->id]);
+
+        // Edit page for statewide user also scopes dropdown to batch's district
+        $this->actingAs($pmu)->get("/batches/{$batch->id}/edit")
+            ->assertOk()
+            ->assertSee($khordhaTrainerPivot->name)
+            ->assertDontSee($cuttackTrainer->name);
+
+        $this->actingAs($dc)->getJson("/api/trainers?batch_id={$batch->id}&district_id={$khordha->id}")
+            ->assertOk()
+            ->assertJsonFragment(['id' => $khordhaTrainerPivot->id])
+            ->assertJsonMissing(['id' => $cuttackTrainer->id]);
+
+        $dcOther = User::factory()->create(['is_active' => true, 'district_id' => $cuttack->id]);
+        $dcOther->assignRole('district-coordinator');
+        $dcOther->assignedDistricts()->sync([$cuttack->id]);
+        $dcOther->givePermissionTo(['batches.update']);
+        $this->actingAs($dcOther)->getJson("/api/trainers?batch_id={$batch->id}")->assertForbidden();
+
+        // Unauthorized role cannot call /api/trainers (either create or batch edit mode)
+        $this->actingAs($khordhaTrainerPivot)->getJson('/api/trainers')->assertForbidden();
+        $this->actingAs($khordhaTrainerPivot)->getJson("/api/trainers?batch_id={$batch->id}")->assertForbidden();
     }
 }

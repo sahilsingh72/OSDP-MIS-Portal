@@ -3,13 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\AuditLog;
+use App\Models\District;
 use App\Models\TrainingBatch;
 use App\Models\TrainingModule;
 use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
 
 class TrainingModuleManagementTest extends TestCase
 {
+    use DatabaseTransactions;
+
     public function test_guest_cannot_access_module_crud(): void
     {
         $this->get('/modules/create')->assertRedirect('/login');
@@ -165,5 +169,60 @@ class TrainingModuleManagementTest extends TestCase
 
         // Cleanup
         TrainingModule::where('code', 'MOD-99')->delete();
+    }
+
+    /**
+     * DLC granted separate modules.create and modules.edit permissions can create and edit curriculum modules cleanly.
+     */
+    public function test_dlc_with_separate_module_create_and_edit_permissions_can_create_and_edit_modules(): void
+    {
+        $khordha = District::where('code', 'KHD')->firstOrFail();
+
+        $dcRole = \Spatie\Permission\Models\Role::findByName('district-coordinator');
+        if ($dcRole->hasPermissionTo('master-data.manage')) {
+            $dcRole->revokePermissionTo('master-data.manage');
+            app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        }
+
+        $dc = User::factory()->create(['is_active' => true, 'district_id' => $khordha->id]);
+        $dc->assignRole('district-coordinator');
+        $dc->assignedDistricts()->sync([$khordha->id]);
+
+        // 1. Grant modules.create only -> can see Add Module & create module, cannot edit or delete
+        $dc->givePermissionTo('modules.create');
+
+        $this->actingAs($dc)->get('/master-data')->assertOk()->assertSee('Add Module');
+        $this->actingAs($dc)->get('/modules/create')->assertOk();
+
+        $modNum = (TrainingModule::max('module_number') ?? 0) + 10;
+        $modCode = 'MOD-' . $modNum;
+
+        $this->actingAs($dc)->post('/modules', [
+            'module_number' => $modNum,
+            'code' => $modCode,
+            'title' => 'DLC Created Module',
+            'is_active' => '1',
+        ])->assertRedirect('/master-data');
+
+        $module = TrainingModule::where('code', $modCode)->firstOrFail();
+
+        $this->actingAs($dc)->get("/modules/{$module->id}/edit")->assertForbidden();
+        $this->actingAs($dc)->delete("/modules/{$module->id}")->assertForbidden();
+
+        // 2. Grant modules.edit -> can edit module cleanly
+        $dc->givePermissionTo('modules.edit');
+
+        $this->actingAs($dc)->get("/modules/{$module->id}/edit")->assertOk();
+        $this->actingAs($dc)->put("/modules/{$module->id}", [
+            'module_number' => $modNum,
+            'code' => $modCode,
+            'title' => 'DLC Updated Module Title',
+            'is_active' => '1',
+        ])->assertRedirect('/master-data');
+
+        $this->assertDatabaseHas('training_modules', [
+            'id' => $module->id,
+            'title' => 'DLC Updated Module Title',
+        ]);
     }
 }

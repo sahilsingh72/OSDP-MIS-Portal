@@ -33,7 +33,10 @@ class TotBatchController extends Controller
                 'enrollments as present_count' => fn($q) => $q->where('is_present', true),
             ]);
 
-        if (!$user->hasRole('district-coordinator') && $request->filled('district_id')) {
+        $isDc = $user->hasRole('district-coordinator');
+        $dcDistrictIds = $isDc ? $this->assignedDistrictIds($user) : null;
+
+        if (!$isDc && $request->filled('district_id')) {
             $query->where('district_id', $request->input('district_id'));
         }
 
@@ -56,23 +59,26 @@ class TotBatchController extends Controller
         $totalBatches = $scopedBatchIds->count();
 
         $enrollmentQuery = TotBatchTrainer::whereIn('tot_batch_id', $scopedBatchIds);
-        if ($user->hasRole('district-coordinator')) {
-            $assignedDistrictIds = $user->assignedDistricts->pluck('id')->toArray();
-            $enrollmentQuery->whereHas('fieldTrainer', fn($t) => $t->whereIn('district_id', $assignedDistrictIds));
+        if ($isDc) {
+            $enrollmentQuery->whereHas('fieldTrainer', fn($t) => $t->whereIn('district_id', $dcDistrictIds));
         }
         $totalEnrolled = (clone $enrollmentQuery)->count();
         $totalPresent = (clone $enrollmentQuery)->where('is_present', true)->count();
 
         $batches = $query->orderByDesc('training_date')->orderByDesc('id')->paginate(12)->withQueryString();
 
-        $districts = $user->hasRole('district-coordinator')
-            ? $user->assignedDistricts
+        $districts = $isDc
+            ? District::where('is_active', true)->whereIn('id', $dcDistrictIds)->orderBy('name')->get()
             : District::where('is_active', true)->orderBy('name')->get();
 
         $canManage = $this->canManageTot($user);
         $suggestedCode = $this->generateNextBatchCode();
         $totVenues = $canManage
-            ? TotVenue::where('is_active', true)->with('district')->orderBy('name')->get()
+            ? TotVenue::where('is_active', true)
+                ->when($isDc, fn($q) => $q->where(fn($sub) => $sub->whereNull('district_id')->orWhereIn('district_id', $dcDistrictIds)))
+                ->with('district')
+                ->orderBy('name')
+                ->get()
             : collect();
 
         return view('trainers.tot.index', compact(
@@ -88,7 +94,7 @@ class TotBatchController extends Controller
     }
 
     /**
-     * Store a new 1-day TOT batch (Super Admin / PMU only).
+     * Store a new 1-day TOT batch (authorized users with tot.manage / Super Admin / PMU).
      */
     public function store(Request $request): RedirectResponse
     {
@@ -96,6 +102,7 @@ class TotBatchController extends Controller
         $this->authorizeManage($user);
 
         $validated = $this->validateBatchPayload($request);
+        $validated['district_id'] = $this->enforceDistrictScopeOnWrite($user, $validated['district_id'] ?? null);
 
         $totBatch = DB::transaction(function () use ($validated, $user) {
             $venueData = $this->resolveTotVenue($validated, $user);
@@ -126,13 +133,15 @@ class TotBatchController extends Controller
 
         $totBatch->load(['district', 'creator', 'totVenue']);
 
+        $isDc = $user->hasRole('district-coordinator');
+        $dcDistrictIds = $isDc ? $this->assignedDistrictIds($user) : null;
+
         $enrollmentQuery = $totBatch->enrollments()
             ->whereHas('fieldTrainer')
             ->with(['fieldTrainer.district', 'fieldTrainer.block', 'markedBy']);
 
-        if ($user->hasRole('district-coordinator')) {
-            $assignedDistrictIds = $user->assignedDistricts->pluck('id')->toArray();
-            $enrollmentQuery->whereHas('fieldTrainer', fn($q) => $q->whereIn('district_id', $assignedDistrictIds));
+        if ($isDc) {
+            $enrollmentQuery->whereHas('fieldTrainer', fn($q) => $q->whereIn('district_id', $dcDistrictIds));
         }
 
         $enrollments = $enrollmentQuery->get()
@@ -143,19 +152,27 @@ class TotBatchController extends Controller
         $enrolledCount = $enrollments->count();
         $presentCount = $enrollments->where('is_present', true)->count();
 
-        $canManage = $this->canManageTot($user);
+        $canManage = $this->canManageTot($user)
+            && (!$isDc || ($totBatch->district_id && in_array((int) $totBatch->district_id, $dcDistrictIds, true)));
 
         $availableTrainers = $canManage
             ? FieldTrainer::where('is_active', true)
+                ->when($isDc, fn($q) => $q->whereIn('district_id', $dcDistrictIds))
                 ->whereDoesntHave('totEnrollments', fn($q) => $q->where('tot_batch_id', '!=', $totBatch->id))
                 ->with(['district', 'block'])
                 ->orderBy('name')
                 ->get()
             : collect();
 
-        $districts = District::where('is_active', true)->orderBy('name')->get();
+        $districts = $isDc
+            ? District::where('is_active', true)->whereIn('id', $dcDistrictIds)->orderBy('name')->get()
+            : District::where('is_active', true)->orderBy('name')->get();
         $totVenues = $canManage
-            ? TotVenue::where('is_active', true)->with('district')->orderBy('name')->get()
+            ? TotVenue::where('is_active', true)
+                ->when($isDc, fn($q) => $q->where(fn($sub) => $sub->whereNull('district_id')->orWhereIn('district_id', $dcDistrictIds)))
+                ->with('district')
+                ->orderBy('name')
+                ->get()
             : collect();
 
         return view('trainers.tot.show', compact(
@@ -177,9 +194,10 @@ class TotBatchController extends Controller
     public function update(Request $request, TotBatch $totBatch): RedirectResponse
     {
         $user = Auth::user();
-        $this->authorizeManage($user);
+        $this->authorizeManageBatch($user, $totBatch);
 
         $validated = $this->validateBatchPayload($request, $totBatch->id);
+        $validated['district_id'] = $this->enforceDistrictScopeOnWrite($user, $validated['district_id'] ?? null);
         $oldValues = $totBatch->toArray();
 
         DB::transaction(function () use ($totBatch, $validated, $oldValues, $user) {
@@ -202,7 +220,7 @@ class TotBatchController extends Controller
     public function destroy(TotBatch $totBatch): RedirectResponse
     {
         $user = Auth::user();
-        $this->authorizeManage($user);
+        $this->authorizeManageBatch($user, $totBatch);
 
         $code = $totBatch->batch_code;
         AuditLog::record('tot_batch_deleted', $totBatch, $totBatch->toArray(), null);
@@ -218,7 +236,7 @@ class TotBatchController extends Controller
     public function enrollTrainers(Request $request, TotBatch $totBatch): RedirectResponse
     {
         $user = Auth::user();
-        $this->authorizeManage($user);
+        $this->authorizeManageBatch($user, $totBatch);
 
         $validated = $request->validate([
             'trainer_ids' => ['required', 'array', 'min:1'],
@@ -229,6 +247,18 @@ class TotBatchController extends Controller
         ]);
 
         $selectedIds = array_values(array_unique(array_map('intval', $validated['trainer_ids'])));
+
+        if ($user->hasRole('district-coordinator')) {
+            $dcDistrictIds = $this->assignedDistrictIds($user);
+            $outsideDistrictExists = FieldTrainer::whereIn('id', $selectedIds)
+                ->where(function ($q) use ($dcDistrictIds) {
+                    $q->whereNull('district_id')->orWhereNotIn('district_id', $dcDistrictIds);
+                })
+                ->exists();
+            if ($outsideDistrictExists) {
+                abort(403, 'Unauthorized. You can only enroll field trainers belonging to your assigned district.');
+            }
+        }
 
         // Prevent enrolling a trainer who is already enrolled in any other TOT batch
         $conflicts = TotBatchTrainer::whereIn('field_trainer_id', $selectedIds)
@@ -287,7 +317,7 @@ class TotBatchController extends Controller
     public function removeTrainer(TotBatch $totBatch, FieldTrainer $fieldTrainer): RedirectResponse
     {
         $user = Auth::user();
-        $this->authorizeManage($user);
+        $this->authorizeManageBatch($user, $totBatch);
 
         $enrollment = TotBatchTrainer::where('tot_batch_id', $totBatch->id)
             ->where('field_trainer_id', $fieldTrainer->id)
@@ -309,7 +339,7 @@ class TotBatchController extends Controller
     public function saveAttendance(Request $request, TotBatch $totBatch): RedirectResponse
     {
         $user = Auth::user();
-        $this->authorizeManage($user);
+        $this->authorizeManageBatch($user, $totBatch);
 
         $validated = $request->validate([
             'attendance' => ['nullable', 'array'],
@@ -323,7 +353,12 @@ class TotBatchController extends Controller
         $totalCount = 0;
 
         DB::transaction(function () use ($totBatch, $attendanceInput, $validated, $user, &$presentCount, &$totalCount) {
-            $enrollments = $totBatch->enrollments()->get();
+            $enrollmentsQuery = $totBatch->enrollments();
+            if ($user->hasRole('district-coordinator')) {
+                $dcDistrictIds = $this->assignedDistrictIds($user);
+                $enrollmentsQuery->whereHas('fieldTrainer', fn($t) => $t->whereIn('district_id', $dcDistrictIds));
+            }
+            $enrollments = $enrollmentsQuery->get();
             $totalCount = $enrollments->count();
             $now = now();
 
@@ -365,7 +400,7 @@ class TotBatchController extends Controller
     protected function scopeBatchesForUser(Builder $query, User $user): Builder
     {
         if ($user->hasRole('district-coordinator')) {
-            $assignedDistrictIds = $user->assignedDistricts->pluck('id')->toArray();
+            $assignedDistrictIds = $this->assignedDistrictIds($user);
             $query->where(function ($q) use ($assignedDistrictIds) {
                 $q->whereIn('district_id', $assignedDistrictIds)
                   ->orWhereHas('trainers', fn($t) => $t->whereIn('field_trainers.district_id', $assignedDistrictIds));
@@ -492,12 +527,44 @@ class TotBatchController extends Controller
 
     protected function canManageTot(User $user): bool
     {
-        return $user->hasRole(['super-admin', 'pmu']);
+        return $user->can('tot.manage') || $user->hasRole(['super-admin', 'pmu']);
+    }
+
+    protected function assignedDistrictIds(User $user): array
+    {
+        $ids = $user->assignedDistricts()->pluck('districts.id')->map(fn($id) => (int) $id)->toArray();
+        if ($user->district_id && !in_array((int) $user->district_id, $ids, true)) {
+            $ids[] = (int) $user->district_id;
+        }
+
+        return !empty($ids) ? $ids : [-1];
+    }
+
+    protected function enforceDistrictScopeOnWrite(User $user, mixed $districtId): ?int
+    {
+        if (!$user->hasRole('district-coordinator')) {
+            return !empty($districtId) ? (int) $districtId : null;
+        }
+
+        $dcDistrictIds = $this->assignedDistrictIds($user);
+        if (empty($districtId)) {
+            if (count($dcDistrictIds) === 1 && $dcDistrictIds[0] > 0) {
+                return $dcDistrictIds[0];
+            }
+            abort(403, 'Unauthorized. District selection within your jurisdiction is required.');
+        }
+
+        $targetId = (int) $districtId;
+        if (!in_array($targetId, $dcDistrictIds, true)) {
+            abort(403, 'Unauthorized. You can only manage TOT batches within your assigned district.');
+        }
+
+        return $targetId;
     }
 
     protected function authorizeView(User $user): void
     {
-        if (!$user->can('trainers.view') && !$user->hasRole(['super-admin', 'pmu', 'district-coordinator', 'ocac'])) {
+        if (!$user->can('tot.view') && !$user->can('tot.manage') && !$user->can('trainers.view') && !$user->hasRole(['super-admin', 'pmu', 'ocac'])) {
             abort(403, 'Unauthorized. You do not have permission to access TOT records.');
         }
     }
@@ -509,7 +576,7 @@ class TotBatchController extends Controller
         }
 
         if ($user->hasRole('district-coordinator')) {
-            $assignedDistrictIds = $user->assignedDistricts->pluck('id')->toArray();
+            $assignedDistrictIds = $this->assignedDistrictIds($user);
             $matchesDistrict = $totBatch->district_id && in_array((int) $totBatch->district_id, $assignedDistrictIds, true);
             $hasDistrictTrainers = $totBatch->trainers()->whereIn('field_trainers.district_id', $assignedDistrictIds)->exists();
 
@@ -524,7 +591,19 @@ class TotBatchController extends Controller
     protected function authorizeManage(User $user): void
     {
         if (!$this->canManageTot($user)) {
-            abort(403, 'Unauthorized. Only Super Admin and PMU can create or manage TOT batches.');
+            abort(403, 'Unauthorized. You do not have permission to create or manage TOT batches.');
+        }
+    }
+
+    protected function authorizeManageBatch(User $user, TotBatch $totBatch): void
+    {
+        $this->authorizeManage($user);
+
+        if ($user->hasRole('district-coordinator')) {
+            $assignedDistrictIds = $this->assignedDistrictIds($user);
+            if (!$totBatch->district_id || !in_array((int) $totBatch->district_id, $assignedDistrictIds, true)) {
+                abort(403, 'Unauthorized. You can only manage TOT batches belonging to your assigned district.');
+            }
         }
     }
 }

@@ -16,6 +16,8 @@ use App\Models\User;
 use App\Models\Venue;
 use App\Services\GpClusterService;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -116,7 +118,8 @@ class TrainingBatchController extends Controller
         $activePlan = TrainingPlan::where('status', 'active')->firstOrFail();
         $hierarchyData = $this->buildFormHierarchyData($user);
 
-        $trainers = User::role('field-trainer')->where('is_active', true)->get();
+        $selectedDistrictId = !empty($hierarchyData['selectedDistrictId']) ? (int) $hierarchyData['selectedDistrictId'] : null;
+        $trainers = $this->resolveFormTrainers($user, $selectedDistrictId);
         $venues = Venue::where('is_active', true)->get();
         $modules = TrainingModule::where('is_active', true)->orderBy('module_number')->get();
 
@@ -145,7 +148,7 @@ class TrainingBatchController extends Controller
             'scheduled_date' => ['required', 'date', 'after_or_equal:today'],
             'start_time' => ['required'],
             'end_time' => ['required', 'after:start_time'],
-            'planned_participants' => ['required', 'integer', 'min:5', 'max:100'],
+            'planned_participants' => ['required', 'integer', 'min:1', 'max:500'],
             'primary_trainer_id' => ['required', 'exists:users,id'],
             'co_trainer_id' => ['nullable', 'exists:users,id', 'different:primary_trainer_id'],
             'modules' => ['required', 'array', 'min:1'],
@@ -154,6 +157,7 @@ class TrainingBatchController extends Controller
         ]);
 
         [$tier, $blockId, $gpClusterId, $assignedGpIds] = $this->resolveTierHierarchy($validated, $user);
+        $this->validateAssignedTrainers($validated, $user);
 
         // Generate deterministic unique Batch Code
         $tierCode = match ($tier->code) {
@@ -266,13 +270,8 @@ class TrainingBatchController extends Controller
 
         $hierarchyData = $this->buildFormHierarchyData($user, $batch);
 
-        $trainers = User::role('field-trainer')
-            ->where(function ($q) use ($batch) {
-                $q->where('is_active', true)
-                  ->orWhereIn('id', $batch->trainers->pluck('id'));
-            })
-            ->orderBy('name')
-            ->get();
+        $selectedDistrictId = !empty($hierarchyData['selectedDistrictId']) ? (int) $hierarchyData['selectedDistrictId'] : null;
+        $trainers = $this->resolveFormTrainers($user, $selectedDistrictId, $batch);
 
         $venues = Venue::where('is_active', true)->orderBy('name')->get();
 
@@ -320,11 +319,12 @@ class TrainingBatchController extends Controller
             'actual_start_time' => ['nullable'],
             'actual_end_time' => ['nullable'],
             'status' => ['required', 'string'],
-            'planned_participants' => ['required', 'integer', 'min:5', 'max:500'],
+            'planned_participants' => ['required', 'integer', 'min:1', 'max:500'],
             'remarks' => ['nullable', 'string', 'max:1000'],
         ]);
 
         [$tier, $blockId, $gpClusterId, $assignedGpIds] = $this->resolveTierHierarchy($validated, $user, $batch);
+        $this->validateAssignedTrainers($validated, $user);
 
         $old = $batch->toArray();
 
@@ -517,5 +517,127 @@ class TrainingBatchController extends Controller
         AuditLog::record('batch_submitted_for_review', $batch, ['status' => $oldStatus], ['status' => TrainingBatch::STATUS_SUBMITTED]);
 
         return back()->with('status', 'Batch evidence pack submitted successfully! It is now pending review.');
+    }
+
+    /**
+     * API: Return active field trainers scoped by district and the authenticated user's jurisdiction.
+     */
+    public function getTrainersByDistrict(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $districtId = $request->filled('district_id') ? (int) $request->query('district_id') : null;
+        $batchId = $request->filled('batch_id') ? (int) $request->query('batch_id') : null;
+        $batch = null;
+
+        if ($batchId !== null) {
+            $batch = TrainingBatch::with('trainers')->findOrFail($batchId);
+            $this->authorize('update', $batch);
+        } else {
+            $this->authorize('create', TrainingBatch::class);
+        }
+
+        $trainers = $this->resolveFormTrainers($user, $districtId, $batch);
+
+        return response()->json(
+            $trainers->map(fn (User $trainer) => [
+                'id' => $trainer->id,
+                'name' => $trainer->name,
+                'email' => $trainer->email,
+            ])->values()
+        );
+    }
+
+    /**
+     * Resolve field trainers visible in batch create/edit Trainer Deployment dropdowns.
+     */
+    protected function resolveFormTrainers(User $user, ?int $selectedDistrictId = null, ?TrainingBatch $batch = null): Collection
+    {
+        $scopedDistrictIds = $user->accessibleDistrictIds();
+        $batchTrainerIds = $batch ? $batch->trainers->pluck('id')->all() : [];
+
+        $query = User::role('field-trainer')->orderBy('name');
+
+        if ($scopedDistrictIds !== null) {
+            // District-scoped users always stay strictly within their assigned district(s)
+            if ($selectedDistrictId !== null) {
+                $filterIds = in_array($selectedDistrictId, $scopedDistrictIds, true)
+                    ? [$selectedDistrictId]
+                    : [-1];
+            } else {
+                $filterIds = !empty($scopedDistrictIds) ? $scopedDistrictIds : [-1];
+            }
+
+            $query->inDistricts($filterIds);
+
+            if (!empty($batchTrainerIds)) {
+                $query->where(function ($q) use ($batchTrainerIds) {
+                    $q->where('is_active', true)->orWhereIn('id', $batchTrainerIds);
+                });
+            } else {
+                $query->where('is_active', true);
+            }
+
+            return $query->get(['id', 'name', 'email']);
+        }
+
+        // Statewide roles: narrow by selected district when chosen; preserve existing assigned trainers on same-district edit
+        if ($selectedDistrictId !== null) {
+            $query->where(function ($q) use ($selectedDistrictId, $batch, $batchTrainerIds) {
+                $q->where(function ($activeInDistrict) use ($selectedDistrictId) {
+                    $activeInDistrict->where('is_active', true)
+                        ->inDistricts([$selectedDistrictId]);
+                });
+
+                if ($batch && (int) $batch->district_id === $selectedDistrictId && !empty($batchTrainerIds)) {
+                    $q->orWhereIn('id', $batchTrainerIds);
+                }
+            });
+        } else {
+            $query->where(function ($q) use ($batchTrainerIds) {
+                $q->where('is_active', true);
+                if (!empty($batchTrainerIds)) {
+                    $q->orWhereIn('id', $batchTrainerIds);
+                }
+            });
+        }
+
+        return $query->get(['id', 'name', 'email']);
+    }
+
+    /**
+     * Ensure district-scoped users only deploy trainers from their authorized district(s).
+     */
+    protected function validateAssignedTrainers(array $validated, User $user): void
+    {
+        $scopedDistrictIds = $user->accessibleDistrictIds();
+        if ($scopedDistrictIds === null) {
+            return;
+        }
+
+        $allowedDistrictIds = !empty($validated['district_id'])
+            ? array_values(array_intersect($scopedDistrictIds, [(int) $validated['district_id']]))
+            : $scopedDistrictIds;
+
+        if (empty($allowedDistrictIds)) {
+            $allowedDistrictIds = [-1];
+        }
+
+        foreach (['primary_trainer_id' => 'Primary Master Trainer', 'co_trainer_id' => 'Co-Trainer'] as $field => $label) {
+            if (empty($validated[$field])) {
+                continue;
+            }
+
+            $validTrainer = User::role('field-trainer')
+                ->where('id', $validated[$field])
+                ->inDistricts($allowedDistrictIds)
+                ->exists();
+
+            if (!$validTrainer) {
+                throw ValidationException::withMessages([
+                    $field => "{$label} must belong to your assigned district.",
+                ]);
+            }
+        }
     }
 }

@@ -12,7 +12,7 @@ class VenuePolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->can('master-data.view') || $user->can('master-data.manage');
+        return $user->canAny(['master-data.view', 'master-data.manage', 'venues.create', 'venues.edit']);
     }
 
     /**
@@ -20,30 +20,42 @@ class VenuePolicy
      */
     public function view(User $user, Venue $venue): bool
     {
-        return $user->can('master-data.view') || $user->can('master-data.manage');
+        return $user->canAny(['master-data.view', 'master-data.manage', 'venues.create', 'venues.edit']);
     }
 
     /**
-     * Determine whether the user can create venues (Super Admin & PMU).
+     * Determine whether the user can create venues.
      */
     public function create(User $user): bool
     {
-        return $user->hasRole(['super-admin', 'pmu']);
+        return $user->can('venues.create');
     }
 
     /**
-     * Determine whether the user can update the venue (Super Admin & PMU).
+     * Determine whether the user can update the venue (district-scoped for district roles).
      */
     public function update(User $user, Venue $venue): bool
     {
-        return $user->hasRole(['super-admin', 'pmu']);
+        if (!$user->can('venues.edit')) {
+            return false;
+        }
+
+        $scopedIds = $user->accessibleDistrictIds();
+
+        return $scopedIds === null || in_array((int) $venue->district_id, $scopedIds, true);
     }
 
     /**
-     * Determine whether the user can delete the venue (Super Admin & PMU).
+     * Determine whether the user can delete the venue (district-scoped for district roles).
      */
     public function delete(User $user, Venue $venue): bool
     {
-        return $user->hasRole(['super-admin', 'pmu']);
+        if (!$user->can('master-data.manage')) {
+            return false;
+        }
+
+        $scopedIds = $user->accessibleDistrictIds();
+
+        return $scopedIds === null || in_array((int) $venue->district_id, $scopedIds, true);
     }
 }

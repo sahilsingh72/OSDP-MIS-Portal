@@ -23,12 +23,43 @@ class MasterDataController extends Controller
     {
         $this->authorize('viewAny', \App\Models\District::class);
 
-        $districts = District::withCount('blocks', 'venues', 'batches')->orderBy('name')->get();
-        $tiers = TrainingTier::withCount('batches')->get();
-        $modules = TrainingModule::withCount('batches')->orderBy('module_number')->get();
-        $venues = Venue::with('district', 'block')->withCount('batches')->orderBy('name')->get();
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $scopedDistrictIds = $user->accessibleDistrictIds();
+        $isStatewide = $scopedDistrictIds === null;
 
-        return view('master-data.index', compact('districts', 'tiers', 'modules', 'venues'));
+        if ($isStatewide) {
+            $districts = District::withCount('blocks', 'venues', 'batches')->orderBy('name')->get();
+            $tiers = TrainingTier::withCount('batches')->get();
+            $venues = Venue::with('district', 'block')->withCount('batches')->orderBy('name')->get();
+            $scopedDistrictNames = collect();
+        } else {
+            $filterIds = !empty($scopedDistrictIds) ? $scopedDistrictIds : [-1];
+            $districts = District::whereIn('id', $filterIds)
+                ->withCount('blocks', 'venues', 'batches')
+                ->orderBy('name')
+                ->get();
+            $tiers = TrainingTier::withCount([
+                'batches' => fn ($q) => $q->whereIn('district_id', $filterIds),
+            ])->get();
+            $venues = Venue::with('district', 'block')
+                ->whereIn('district_id', $filterIds)
+                ->withCount('batches')
+                ->orderBy('name')
+                ->get();
+            $scopedDistrictNames = $districts->pluck('name');
+        }
+
+        $modules = TrainingModule::withCount('batches')->orderBy('module_number')->get();
+
+        return view('master-data.index', compact(
+            'districts',
+            'tiers',
+            'modules',
+            'venues',
+            'isStatewide',
+            'scopedDistrictNames'
+        ));
     }
 
     /**
