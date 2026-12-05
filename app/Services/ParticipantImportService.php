@@ -94,7 +94,17 @@ class ParticipantImportService
             &$errors,
             &$totalRows
         ) {
-            $currentSerial = $batch ? $batch->batchParticipants()->count() : 0;
+            $lockedBatch = $batch ? TrainingBatch::with('tier')->lockForUpdate()->findOrFail($batch->id) : null;
+            $capacity = $lockedBatch?->participantCapacity();
+            $currentEnrolled = $lockedBatch ? $lockedBatch->activeBatchParticipants()->count() : 0;
+
+            if ($lockedBatch && $capacity !== null && $currentEnrolled >= $capacity) {
+                throw new \RuntimeException(
+                    "Batch {$lockedBatch->batch_code} has reached its maximum capacity of {$capacity} participants ({$currentEnrolled}/{$capacity} enrolled)."
+                );
+            }
+
+            $currentSerial = $lockedBatch ? $lockedBatch->batchParticipants()->count() : 0;
             $seenPhones = [];
             $seenEmails = [];
 
@@ -208,6 +218,13 @@ class ParticipantImportService
                     continue;
                 }
 
+                // Enforce batch capacity limit before creating participant
+                if ($lockedBatch && $capacity !== null && $currentEnrolled >= $capacity) {
+                    $errors[] = "Row {$row} ({$name}): Batch {$lockedBatch->batch_code} capacity limit ({$capacity}) reached; row skipped.";
+                    $skipped++;
+                    continue;
+                }
+
                 // Create master Participant
                 $participant = Participant::create([
                     'name' => $name,
@@ -224,15 +241,15 @@ class ParticipantImportService
                 $seenEmails[] = $rawEmail;
 
                 // If batch context, enroll participant into batch
-                if ($batch) {
-                    $alreadyEnrolled = BatchParticipant::where('training_batch_id', $batch->id)
+                if ($lockedBatch) {
+                    $alreadyEnrolled = BatchParticipant::where('training_batch_id', $lockedBatch->id)
                         ->where('participant_id', $participant->id)
                         ->first();
 
                     if (!$alreadyEnrolled) {
                         $currentSerial++;
                         $bp = BatchParticipant::create([
-                            'training_batch_id' => $batch->id,
+                            'training_batch_id' => $lockedBatch->id,
                             'participant_id' => $participant->id,
                             'serial_number' => $currentSerial,
                         ]);
@@ -240,7 +257,7 @@ class ParticipantImportService
                         // Enforce: Bulk upload only adds participant details, NOT attendance.
                         // Attendance must be recorded manually from paper Form 2 sheets.
                         AttendanceRecord::create([
-                            'training_batch_id' => $batch->id,
+                            'training_batch_id' => $lockedBatch->id,
                             'batch_participant_id' => $bp->id,
                             'is_present' => false,
                             'morning_present' => false,
@@ -249,6 +266,7 @@ class ParticipantImportService
                             'marked_by' => null,
                         ]);
 
+                        $currentEnrolled++;
                         $imported++;
                     } else {
                         // Already in batch, skip duplicate enrollment
@@ -259,10 +277,10 @@ class ParticipantImportService
                 }
             }
 
-            if ($batch) {
+            if ($lockedBatch) {
                 // Recalculate registered and present counts
-                $batch->recalculateCounts();
-                $registered = $batch->registered_participants;
+                $lockedBatch->recalculateCounts();
+                $registered = $lockedBatch->registered_participants;
 
                 AuditLog::record('participants_bulk_imported', $batch, null, [
                     'imported' => $imported,
