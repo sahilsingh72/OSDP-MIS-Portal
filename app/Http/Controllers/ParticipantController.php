@@ -201,6 +201,7 @@ class ParticipantController extends Controller
         }
 
         $enrollmentStatus = '';
+        $capacityExceededMessage = null;
 
         $participant = DB::transaction(function () use (
             $name,
@@ -211,8 +212,18 @@ class ParticipantController extends Controller
             $cleanEmail,
             $isActive,
             $batch,
-            &$enrollmentStatus
+            &$enrollmentStatus,
+            &$capacityExceededMessage
         ) {
+            $lockedBatch = TrainingBatch::with('tier')->lockForUpdate()->findOrFail($batch->id);
+            $capacity = $lockedBatch->participantCapacity();
+            $currentEnrolled = $lockedBatch->activeBatchParticipants()->count();
+
+            if ($capacity !== null && $currentEnrolled >= $capacity) {
+                $capacityExceededMessage = "Batch {$lockedBatch->batch_code} has reached its maximum capacity of {$capacity} participants ({$currentEnrolled}/{$capacity} enrolled).";
+                return null;
+            }
+
             $participant = Participant::create([
                 'name' => $name,
                 'designation' => $designation,
@@ -227,31 +238,33 @@ class ParticipantController extends Controller
             AuditLog::record('participant_created', $participant, null, $participant->toArray());
             $enrollmentStatus = "Participant '{$participant->name}' added successfully";
 
-            if ($batch) {
-                $nextSerial = $batch->batchParticipants()->count() + 1;
+            $nextSerial = $lockedBatch->batchParticipants()->count() + 1;
 
-                $bp = BatchParticipant::create([
-                    'training_batch_id' => $batch->id,
-                    'participant_id' => $participant->id,
-                    'serial_number' => $nextSerial,
-                ]);
+            $bp = BatchParticipant::create([
+                'training_batch_id' => $lockedBatch->id,
+                'participant_id' => $participant->id,
+                'serial_number' => $nextSerial,
+            ]);
 
-                AttendanceRecord::create([
-                    'training_batch_id' => $batch->id,
-                    'batch_participant_id' => $bp->id,
-                    'is_present' => false,
-                    'morning_present' => false,
-                    'afternoon_present' => false,
-                    'remarks' => null,
-                    'marked_by' => null,
-                ]);
+            AttendanceRecord::create([
+                'training_batch_id' => $lockedBatch->id,
+                'batch_participant_id' => $bp->id,
+                'is_present' => false,
+                'morning_present' => false,
+                'afternoon_present' => false,
+                'remarks' => null,
+                'marked_by' => null,
+            ]);
 
-                $batch->recalculateCounts();
-                $enrollmentStatus .= " and enrolled into batch {$batch->batch_code}";
-            }
+            $lockedBatch->recalculateCounts();
+            $enrollmentStatus .= " and enrolled into batch {$lockedBatch->batch_code}";
 
             return $participant;
         });
+
+        if ($capacityExceededMessage !== null) {
+            return back()->withInput()->withErrors(['batch_id' => $capacityExceededMessage]);
+        }
 
         return back()->with('status', $enrollmentStatus . '.');
     }
@@ -314,7 +327,24 @@ class ParticipantController extends Controller
 
         $oldData = $participant->toArray();
 
-        DB::transaction(function () use ($participant, $validated, $cleanPhone, $cleanEmail, $request, $newBatch, $oldData) {
+        $capacityError = null;
+
+        DB::transaction(function () use ($participant, $validated, $cleanPhone, $cleanEmail, $request, $newBatch, $oldData, &$capacityError) {
+            // Check target batch capacity before making any changes if batch allocation is changing
+            if ($request->has('batch_id') && $newBatch) {
+                $currentBp = BatchParticipant::where('participant_id', $participant->id)->first();
+                if ($newBatch->id !== $currentBp?->training_batch_id) {
+                    $lockedNewBatch = TrainingBatch::with('tier')->lockForUpdate()->findOrFail($newBatch->id);
+                    $capacity = $lockedNewBatch->participantCapacity();
+                    $currentEnrolled = $lockedNewBatch->activeBatchParticipants()->count();
+
+                    if ($capacity !== null && $currentEnrolled >= $capacity) {
+                        $capacityError = "Batch {$lockedNewBatch->batch_code} has reached its maximum capacity of {$capacity} participants ({$currentEnrolled}/{$capacity} enrolled).";
+                        return;
+                    }
+                }
+            }
+
             $participant->update([
                 'name' => $validated['name'],
                 'designation' => $validated['designation'],
@@ -366,6 +396,10 @@ class ParticipantController extends Controller
             AuditLog::record('participant_updated', $participant, $oldData, $participant->getChanges());
         });
 
+        if ($capacityError !== null) {
+            return back()->withInput()->withErrors(['batch_id' => $capacityError]);
+        }
+
         return back()->with('status', "Participant '{$participant->name}' updated successfully.");
     }
 
@@ -402,18 +436,38 @@ class ParticipantController extends Controller
 
         $this->authorize('restore', $participant);
 
-        $participant->restore();
+        $capacityError = null;
 
-        // Recalculate batch counts for any batches this participant is enrolled in
-        $batches = TrainingBatch::whereHas('batchParticipants', function ($q) use ($participant) {
-            $q->where('participant_id', $participant->id);
-        })->get();
+        DB::transaction(function () use ($participant, &$capacityError) {
+            $batches = TrainingBatch::with('tier')
+                ->whereHas('batchParticipants', function ($q) use ($participant) {
+                    $q->where('participant_id', $participant->id);
+                })
+                ->lockForUpdate()
+                ->get();
 
-        foreach ($batches as $batch) {
-            $batch->recalculateCounts();
+            foreach ($batches as $batch) {
+                $capacity = $batch->participantCapacity();
+                $currentEnrolled = $batch->activeBatchParticipants()->count();
+
+                if ($capacity !== null && $currentEnrolled >= $capacity) {
+                    $capacityError = "Cannot restore '{$participant->name}': batch {$batch->batch_code} has already reached its maximum capacity of {$capacity} participants ({$currentEnrolled}/{$capacity} enrolled).";
+                    return;
+                }
+            }
+
+            $participant->restore();
+
+            foreach ($batches as $batch) {
+                $batch->recalculateCounts();
+            }
+
+            AuditLog::record('participant_restored', $participant, null, ['restored' => true]);
+        });
+
+        if ($capacityError !== null) {
+            return back()->withErrors(['restore' => $capacityError]);
         }
-
-        AuditLog::record('participant_restored', $participant, null, ['restored' => true]);
 
         return back()->with('status', "Participant '{$participant->name}' has been restored successfully.");
     }

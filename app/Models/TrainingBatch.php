@@ -285,5 +285,19 @@ class TrainingBatch extends Model
             'present_participants' => $present,
         ]);
     }
+
+    /**
+     * Effective participant capacity for this batch (planned_participants, falling back to tier target_batch_size).
+     */
+    public function participantCapacity(): ?int
+    {
+        if ($this->planned_participants > 0) {
+            return (int) $this->planned_participants;
+        }
+
+        $tierSize = $this->tier?->target_batch_size;
+
+        return $tierSize && $tierSize > 0 ? (int) $tierSize : null;
+    }
 }
 
