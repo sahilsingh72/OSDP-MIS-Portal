@@ -9,10 +9,13 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -153,21 +156,50 @@ class AuthController extends Controller
      */
     public function sendResetLink(Request $request): RedirectResponse
     {
-        $request->validate(['email' => 'required|email']);
+        $request->validate(['email' => ['required', 'email']]);
 
-        $user = User::where('email', $request->email)->first();
-        if (!$user) {
-            return back()->with('status', 'If an account exists with this email, a reset notification has been sent.');
+        $email = Str::lower((string) $request->input('email'));
+        $throttleKey = 'password-reset-request|' . Str::transliterate($email . '|' . $request->ip());
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+            throw ValidationException::withMessages([
+                'email' => trans('auth.throttle', [
+                    'seconds' => $seconds,
+                    'minutes' => ceil($seconds / 60),
+                ]),
+            ]);
         }
 
-        // Generate token and create record in password_reset_tokens
-        $token = Str::random(60);
-        \Illuminate\Support\Facades\DB::table('password_reset_tokens')->updateOrInsert(
+        RateLimiter::hit($throttleKey, 60);
+
+        $genericMessage = 'If an account exists with this email, a password reset link has been sent to your registered email address. The link will expire in 1 minute.';
+
+        $user = User::where('email', $email)->first();
+        if (!$user || !$user->is_active) {
+            return back()->with('status', $genericMessage);
+        }
+
+        // Generate a cryptographically random token and store its hash with creation timestamp
+        $token = Str::random(64);
+        DB::table('password_reset_tokens')->updateOrInsert(
             ['email' => $user->email],
             ['token' => Hash::make($token), 'created_at' => Carbon::now()]
         );
 
-        // Log the event
+        try {
+            $user->sendPasswordResetNotification($token);
+        } catch (\Throwable $e) {
+            Log::error('Failed to send password reset email.', [
+                'user_id' => $user->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return back()->withErrors([
+                'email' => 'Unable to send password reset email right now. Please try again later or contact support.',
+            ]);
+        }
+
         AuditLog::create([
             'user_id' => $user->id,
             'event' => 'password_reset_requested',
@@ -178,10 +210,7 @@ class AuthController extends Controller
             'user_agent' => $request->userAgent(),
         ]);
 
-        // In local/testing mode, provide the direct reset link in session message
-        $resetUrl = route('password.reset', ['token' => $token, 'email' => $user->email]);
-
-        return back()->with('status', 'Password reset instructions have been dispatched. (For demonstration: <a href="' . $resetUrl . '" class="underline font-semibold">Click here to reset your password</a>)');
+        return back()->with('status', $genericMessage);
     }
 
     /**
@@ -201,22 +230,47 @@ class AuthController extends Controller
     public function resetPassword(Request $request): RedirectResponse
     {
         $request->validate([
-            'token' => 'required',
-            'email' => 'required|email',
-            'password' => 'required|confirmed|min:8',
+            'token' => ['required', 'string'],
+            'email' => ['required', 'email'],
+            'password' => ['required', 'confirmed', PasswordRule::defaults()],
         ]);
 
-        $record = \Illuminate\Support\Facades\DB::table('password_reset_tokens')
-            ->where('email', $request->email)
-            ->first();
+        $email = Str::lower((string) $request->input('email'));
+        $throttleKey = 'password-reset-submit|' . Str::transliterate($email . '|' . $request->ip());
 
-        if (!$record || !Hash::check($request->token, $record->token)) {
-            return back()->withErrors(['email' => 'This password reset token is invalid or expired.']);
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+            throw ValidationException::withMessages([
+                'email' => trans('auth.throttle', [
+                    'seconds' => $seconds,
+                    'minutes' => ceil($seconds / 60),
+                ]),
+            ]);
         }
 
-        $user = User::where('email', $request->email)->first();
-        if (!$user) {
-            return back()->withErrors(['email' => 'Unable to find user with that email.']);
+        $record = DB::table('password_reset_tokens')
+            ->where('email', $email)
+            ->first();
+
+        $expireMinutes = (int) config('auth.passwords.users.expire', 1);
+        $isExpired = !$record || !$record->created_at
+            || Carbon::parse($record->created_at)->addMinutes($expireMinutes)->isPast();
+
+        if (!$record || $isExpired || !Hash::check($request->token, $record->token)) {
+            RateLimiter::hit($throttleKey, 60);
+
+            if ($record && $isExpired) {
+                DB::table('password_reset_tokens')->where('email', $email)->delete();
+            }
+
+            return back()->withErrors([
+                'email' => 'This password reset link is invalid or has expired. Please request a new one.',
+            ]);
+        }
+
+        $user = User::where('email', $email)->first();
+        if (!$user || !$user->is_active) {
+            return back()->withErrors(['email' => 'Unable to reset password for this account.']);
         }
 
         $user->forceFill([
@@ -224,7 +278,8 @@ class AuthController extends Controller
             'remember_token' => Str::random(60),
         ])->save();
 
-        \Illuminate\Support\Facades\DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+        DB::table('password_reset_tokens')->where('email', $email)->delete();
+        RateLimiter::clear($throttleKey);
 
         AuditLog::create([
             'user_id' => $user->id,
