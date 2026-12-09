@@ -29,6 +29,7 @@ use App\Http\Controllers\LandingPageController;
 use App\Http\Controllers\VenueController;
 use App\Http\Middleware\CheckActiveUser;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\OneDriveController;
 
 /*
 |--------------------------------------------------------------------------
@@ -220,4 +221,8 @@ Route::middleware(['auth', CheckActiveUser::class])->group(function () {
     Route::get('/settings', [SystemSettingController::class, 'index'])->name('settings.index');
     Route::post('/settings', [SystemSettingController::class, 'update'])->name('settings.update');
     Route::post('/settings/tier-capacities', [SystemSettingController::class, 'updateTierCapacities'])->name('settings.tier-capacities.update');
+
+    Route::get('/onedrive/login', [OneDriveController::class, 'redirectToProvider'])->name('onedrive.login');
+    Route::get('/onedrive/callback', [OneDriveController::class, 'handleCallback'])->name('onedrive.callback');
+    Route::get('/onedrive/preview', [OneDriveController::class, 'previewFiles'])->name('onedrive.preview');
 });

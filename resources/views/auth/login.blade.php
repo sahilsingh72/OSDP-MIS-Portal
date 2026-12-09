@@ -59,7 +59,7 @@
 </form>
 
 <!-- Quick Test Login Presets -->
-<div class="mt-5 pt-4 border-t border-slate-200">
+<!-- <div class="mt-5 pt-4 border-t border-slate-200">
     <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2.5 text-center">
         Quick Role Demo Logins (Password: <code class="text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 font-mono">Admin@12345</code>)
     </div>
@@ -89,7 +89,7 @@
             🔍 Field Monitor
         </button>
     </div>
-</div>
+</div> -->
 
 <script>
     function fillCredentials(email) {
