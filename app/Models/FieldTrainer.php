@@ -21,6 +21,17 @@ class FieldTrainer extends Model
     protected $table = 'field_trainers';
 
     /**
+     * Allowed highest qualification options (minimum graduation).
+     */
+    public const QUALIFICATIONS = [
+        'graduation' => "Graduation (Bachelor's Degree)",
+        'post_graduation' => "Post Graduation (Master's Degree)",
+        'm_phil' => 'M.Phil.',
+        'phd' => 'Ph.D. / Doctorate',
+        'professional_degree' => 'Professional Degree (B.Tech / MCA / MBA / Equivalent)',
+    ];
+
+    /**
      * The attributes that are mass assignable.
      *
      * @var list<string>
@@ -32,6 +43,9 @@ class FieldTrainer extends Model
         'phone',
         'designation',
         'department',
+        'highest_qualification',
+        'passport_photo_path',
+        'cv_path',
         'district_id',
         'block_id',
         'gram_panchayat_id',
@@ -86,6 +100,19 @@ class FieldTrainer extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /**
+     * Human-readable label for highest qualification.
+     */
+    public function getQualificationLabelAttribute(): ?string
+    {
+        if (!$this->highest_qualification) {
+            return null;
+        }
+
+        return self::QUALIFICATIONS[$this->highest_qualification]
+            ?? ucfirst(str_replace('_', ' ', $this->highest_qualification));
     }
 
     /**

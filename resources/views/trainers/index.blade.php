@@ -154,6 +154,21 @@
                         <td class="px-5 py-3.5">
                             <div class="font-semibold text-slate-800">{{ $trainer->designation ?? 'Field Master Trainer' }}</div>
                             <div class="text-[11px] text-slate-500">{{ $trainer->department ?? 'General' }}</div>
+                            @if($trainer->qualification_label)
+                                <div class="text-[10px] text-indigo-700 font-semibold mt-0.5">{{ $trainer->qualification_label }}</div>
+                            @endif
+                            @if($trainer->passport_photo_path || $trainer->cv_path)
+                                <div class="flex items-center space-x-2 mt-1">
+                                    @if($trainer->passport_photo_path)
+                                        <a href="{{ route('trainers.file', [$trainer, 'passport_photo']) }}" target="_blank" rel="noopener noreferrer"
+                                           class="text-[10px] font-semibold text-blue-600 hover:underline">Photo</a>
+                                    @endif
+                                    @if($trainer->cv_path)
+                                        <a href="{{ route('trainers.file', [$trainer, 'cv']) }}" target="_blank" rel="noopener noreferrer"
+                                           class="text-[10px] font-semibold text-rose-600 hover:underline">CV (PDF)</a>
+                                    @endif
+                                </div>
+                            @endif
                         </td>
 
                         <td class="px-5 py-3.5">

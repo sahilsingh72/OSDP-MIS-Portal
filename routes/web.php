@@ -116,6 +116,7 @@ Route::middleware(['auth', CheckActiveUser::class])->group(function () {
     Route::post('/trainers', [FieldTrainerController::class, 'store'])->name('trainers.store');
     Route::get('/trainers/{trainer}/edit', [FieldTrainerController::class, 'edit'])->name('trainers.edit');
     Route::put('/trainers/{trainer}', [FieldTrainerController::class, 'update'])->name('trainers.update');
+    Route::get('/trainers/{trainer}/file/{type}', [FieldTrainerController::class, 'downloadFile'])->name('trainers.file');
     Route::match(['post', 'patch'], '/trainers/{trainer}/toggle-status', [FieldTrainerController::class, 'toggleStatus'])->name('trainers.toggle-status');
 
     // Participants Directory & Registration
@@ -130,7 +131,11 @@ Route::middleware(['auth', CheckActiveUser::class])->group(function () {
     // Evidence Upload Center & Private File Streaming
     Route::get('/batches/{batch}/evidence', [TrainingUploadController::class, 'index'])->name('batches.evidence.index');
     Route::post('/batches/{batch}/evidence', [TrainingUploadController::class, 'store'])->name('batches.evidence.store');
+    Route::post('/batches/{batch}/evidence/upload-session', [TrainingUploadController::class, 'createUploadSession'])->name('batches.evidence.upload-session');
+    Route::post('/batches/{batch}/evidence/complete-upload', [TrainingUploadController::class, 'completeDirectUpload'])->name('batches.evidence.complete-upload');
     Route::put('/evidence/{upload}', [TrainingUploadController::class, 'update'])->name('evidence.update');
+    Route::post('/evidence/{upload}/upload-session', [TrainingUploadController::class, 'createReplaceUploadSession'])->name('evidence.upload-session');
+    Route::post('/evidence/{upload}/complete-upload', [TrainingUploadController::class, 'completeDirectReplace'])->name('evidence.complete-upload');
     Route::delete('/evidence/{upload}', [TrainingUploadController::class, 'destroy'])->name('evidence.destroy');
     Route::get('/evidence/{upload}/download', [TrainingUploadController::class, 'download'])->name('evidence.download');
 

@@ -42,7 +42,7 @@
             </div>
         </div>
 
-        <form action="{{ route('trainers.store') }}" method="POST" class="p-6 sm:p-8 space-y-6 text-xs">
+        <form action="{{ route('trainers.store') }}" method="POST" enctype="multipart/form-data" class="p-6 sm:p-8 space-y-6 text-xs">
             @csrf
 
             <!-- Section 1: Personal & Account Identity -->
@@ -130,13 +130,76 @@
                             <p class="text-rose-600 text-[11px] mt-1 font-medium">{{ $message }}</p>
                         @enderror
                     </div>
+
+                    <!-- Highest Qualification -->
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">
+                            Highest Qualification <span class="text-rose-500">*</span>
+                            <span class="text-slate-400 font-normal">(Min. Graduation)</span>
+                        </label>
+                        <div class="relative">
+                            <select name="highest_qualification" required
+                                class="w-full appearance-none rounded-xl border border-slate-200 bg-white py-2.5 pl-3.5 pr-9 text-xs text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 focus:outline-none transition @error('highest_qualification') border-rose-500 @enderror">
+                                <option value="">-- Select Highest Qualification --</option>
+                                @foreach($qualifications as $qKey => $qLabel)
+                                    <option value="{{ $qKey }}" {{ old('highest_qualification') === $qKey ? 'selected' : '' }}>
+                                        {{ $qLabel }}
+                                    </option>
+                                @endforeach
+                            </select>
+                            <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-slate-400">
+                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                            </div>
+                        </div>
+                        @error('highest_qualification')
+                            <p class="text-rose-600 text-[11px] mt-1 font-medium">{{ $message }}</p>
+                        @enderror
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 1B: Trainer Documents (OneDrive Upload) -->
+            <div class="space-y-4 pt-2">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-2 flex items-center space-x-2">
+                    <span class="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px] font-bold">2</span>
+                    <span>Trainer Documents (Uploaded to OneDrive)</span>
+                </h3>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <!-- Passport Size Photo -->
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">
+                            Passport Size Photo <span class="text-rose-500">*</span> <span class="text-slate-400 font-normal">(JPG/PNG, Max 5 MB)</span>
+                        </label>
+                        <input type="file" name="passport_photo" id="passport_photo_input" required
+                            accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                            class="w-full rounded-xl border border-slate-200 bg-white p-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 @error('passport_photo') border-rose-500 @enderror">
+                        <p id="passport_photo_client_error" class="hidden text-rose-600 text-[11px] mt-1 font-medium"></p>
+                        @error('passport_photo')
+                            <p class="text-rose-600 text-[11px] mt-1 font-medium">{{ $message }}</p>
+                        @enderror
+                    </div>
+
+                    <!-- CV (PDF) -->
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">
+                            CV / Resume <span class="text-rose-500">*</span> <span class="text-slate-400 font-normal">(PDF only, Max 3 MB)</span>
+                        </label>
+                        <input type="file" name="cv" id="cv_input" required
+                            accept=".pdf,application/pdf"
+                            class="w-full rounded-xl border border-slate-200 bg-white p-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-rose-50 file:text-rose-700 hover:file:bg-rose-100 @error('cv') border-rose-500 @enderror">
+                        <p id="cv_client_error" class="hidden text-rose-600 text-[11px] mt-1 font-medium"></p>
+                        @error('cv')
+                            <p class="text-rose-600 text-[11px] mt-1 font-medium">{{ $message }}</p>
+                        @enderror
+                    </div>
                 </div>
             </div>
 
             <!-- Section 2: Geographic Jurisdiction (District -> Block -> GP) -->
             <div class="space-y-4 pt-2">
                 <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-2 flex items-center space-x-2">
-                    <span class="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px] font-bold">2</span>
+                    <span class="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px] font-bold">3</span>
                     <span>Geographic Jurisdiction (District &rarr; Block &rarr; Gram Panchayat)</span>
                 </h3>
 
@@ -238,6 +301,52 @@
 @push('scripts')
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    const photoInput = document.getElementById('passport_photo_input');
+    const photoErr = document.getElementById('passport_photo_client_error');
+    if (photoInput && photoErr) {
+        photoInput.addEventListener('change', function () {
+            photoErr.classList.add('hidden');
+            photoErr.textContent = '';
+            const file = this.files && this.files[0];
+            if (!file) return;
+            const ext = (file.name.split('.').pop() || '').toLowerCase();
+            if (!['jpg', 'jpeg', 'png'].includes(ext)) {
+                photoErr.textContent = 'Passport size photo must be a JPG, JPEG, or PNG image.';
+                photoErr.classList.remove('hidden');
+                this.value = '';
+                return;
+            }
+            if (file.size > 5 * 1024 * 1024) {
+                photoErr.textContent = 'Passport size photo must not exceed 5 MB.';
+                photoErr.classList.remove('hidden');
+                this.value = '';
+            }
+        });
+    }
+
+    const cvInput = document.getElementById('cv_input');
+    const cvErr = document.getElementById('cv_client_error');
+    if (cvInput && cvErr) {
+        cvInput.addEventListener('change', function () {
+            cvErr.classList.add('hidden');
+            cvErr.textContent = '';
+            const file = this.files && this.files[0];
+            if (!file) return;
+            const ext = (file.name.split('.').pop() || '').toLowerCase();
+            if (ext !== 'pdf') {
+                cvErr.textContent = 'CV must be a valid PDF file.';
+                cvErr.classList.remove('hidden');
+                this.value = '';
+                return;
+            }
+            if (file.size > 3 * 1024 * 1024) {
+                cvErr.textContent = 'CV file size must not exceed 3 MB.';
+                cvErr.classList.remove('hidden');
+                this.value = '';
+            }
+        });
+    }
+
     const baseUrl = "{{ url('/') }}";
     const districtSelect = document.getElementById('district_id');
     const blockSelect = document.getElementById('block_id');

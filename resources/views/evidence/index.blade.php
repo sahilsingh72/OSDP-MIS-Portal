@@ -21,6 +21,7 @@ function evidenceManager() {
         editFileType: '',
         editFilePreview: null,
         editError: '',
+        editErrorTitle: 'Invalid File:',
         editInputAccept: '.pdf,application/pdf',
         editAllowedDesc: 'PDF document only (.pdf)',
         editMaxMb: {{ $maxPdfMb }},
@@ -33,6 +34,13 @@ function evidenceManager() {
         uploadFileType: '',
         uploadFilePreview: null,
         uploadError: '',
+        uploadErrorTitle: 'File Selection Error:',
+        isUploading: false,
+        uploadProgress: 0,
+        uploadStatusText: '',
+        isEditUploading: false,
+        editProgress: 0,
+        editStatusText: '',
         uploadInputAccept: '.pdf,application/pdf,image/jpeg,image/png,video/mp4,video/quicktime,video/x-msvideo',
         uploadAllowedDesc: 'Select an evidence item type first',
         uploadMaxMb: {{ $maxPdfMb }},
@@ -170,9 +178,11 @@ function evidenceManager() {
             if (!rule.extensions.includes(ext)) {
                 const errMsg = `Invalid file format! ${rule.error} You selected "${filename}".`;
                 if (context === 'upload') {
+                    this.uploadErrorTitle = 'File Selection Error:';
                     this.uploadError = errMsg;
                     this.clearUploadFile(inputElement);
                 } else {
+                    this.editErrorTitle = 'Invalid File:';
                     this.editError = errMsg;
                     this.clearEditFile(inputElement);
                 }
@@ -183,9 +193,11 @@ function evidenceManager() {
             if (fileSizeMb > rule.maxMb) {
                 const errMsg = `File size too large! Maximum allowed size for ${rule.label} is ${rule.maxMb} MB. Selected file is ${fileSizeMb.toFixed(2)} MB.`;
                 if (context === 'upload') {
+                    this.uploadErrorTitle = 'File Selection Error:';
                     this.uploadError = errMsg;
                     this.clearUploadFile(inputElement);
                 } else {
+                    this.editErrorTitle = 'Invalid File:';
                     this.editError = errMsg;
                     this.clearEditFile(inputElement);
                 }
@@ -281,6 +293,199 @@ function evidenceManager() {
             }
 
             this.editModalOpen = true;
+        },
+
+        async uploadFileDirectToOneDrive(file, sessionUrl, completeUrl, extraData, onProgress) {
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
+
+            onProgress(2, 'Creating upload session...');
+
+            const sessionRes = await fetch(sessionUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                },
+                body: JSON.stringify({
+                    evidence_type: extraData.evidence_type,
+                    original_filename: file.name,
+                    mime_type: file.type || 'application/octet-stream',
+                    file_size: file.size
+                })
+            });
+
+            const sessionData = await sessionRes.json().catch(() => ({}));
+            if (!sessionRes.ok) {
+                if (sessionData.redirect) {
+                    window.location.href = sessionData.redirect;
+                    return { redirected: true };
+                }
+                throw new Error(sessionData.message || 'Unable to start upload session.');
+            }
+
+            const uploadUrl = sessionData.uploadUrl;
+            const onedrivePath = sessionData.path;
+            const resolvedMime = sessionData.mime_type || file.type || 'application/octet-stream';
+
+            // 10 MiB chunks (multiple of 320 KiB as required by Microsoft Graph)
+            const chunkSize = 32 * 327680;
+            let offset = 0;
+            let oneDriveItem = null;
+            const totalMb = (file.size / (1024 * 1024)).toFixed(1);
+
+            while (offset < file.size) {
+                const end = Math.min(offset + chunkSize, file.size);
+                const chunk = file.slice(offset, end);
+
+                const putRes = await fetch(uploadUrl, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Range': `bytes ${offset}-${end - 1}/${file.size}`
+                    },
+                    body: chunk
+                });
+
+                if (!putRes.ok) {
+                    throw new Error('Upload failed. Please check your internet connection and try again.');
+                }
+
+                offset = end;
+                const pct = Math.min(95, Math.round((offset / file.size) * 95));
+                const uploadedMb = (offset / (1024 * 1024)).toFixed(1);
+                onProgress(pct, `Uploading.... ${pct}% (${uploadedMb} / ${totalMb} MB)`);
+
+                if (putRes.status === 200 || putRes.status === 201) {
+                    oneDriveItem = await putRes.json().catch(() => null);
+                }
+            }
+
+            onProgress(98, 'Finalizing evidence record...');
+
+            const sha256 = oneDriveItem?.file?.hashes?.sha256Hash || null;
+            const completeRes = await fetch(completeUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                },
+                body: JSON.stringify({
+                    evidence_type: extraData.evidence_type,
+                    original_filename: file.name,
+                    file_path: onedrivePath,
+                    mime_type: resolvedMime,
+                    file_size: file.size,
+                    file_hash: sha256,
+                    remarks: extraData.remarks || null
+                })
+            });
+
+            const completeData = await completeRes.json().catch(() => ({}));
+            if (!completeRes.ok) {
+                throw new Error(completeData.message || 'Failed to finalize evidence upload.');
+            }
+
+            onProgress(100, 'Upload complete! Reloading...');
+            window.location.reload();
+            return { completed: true };
+        },
+
+        async submitUploadForm(event) {
+            if (this.isUploading || !this.uploadType || !this.uploadFile || this.uploadError) {
+                return;
+            }
+
+            this.isUploading = true;
+            this.uploadProgress = 0;
+            this.uploadStatusText = 'Starting direct upload...';
+            this.uploadErrorTitle = 'Upload Failed:';
+            this.uploadError = '';
+
+            if (!navigator.onLine) {
+                this.isUploading = false;
+                this.uploadStatusText = '';
+                this.uploadError = 'Upload failed. Please check your internet connection and try again.';
+                return;
+            }
+
+            try {
+                await this.uploadFileDirectToOneDrive(
+                    this.uploadFile,
+                    '{{ route('batches.evidence.upload-session', $batch) }}',
+                    '{{ route('batches.evidence.complete-upload', $batch) }}',
+                    { evidence_type: this.uploadType },
+                    (pct, text) => {
+                        this.uploadProgress = pct;
+                        this.uploadStatusText = text;
+                    }
+                );
+            } catch (err) {
+                // Fallback to standard server upload only if online and direct browser PUT was blocked
+                if (err instanceof TypeError && navigator.onLine) {
+                    this.uploadStatusText = 'Switching to server upload...';
+                    event.target.submit();
+                    return;
+                }
+                this.isUploading = false;
+                this.uploadProgress = 0;
+                this.uploadStatusText = '';
+                this.uploadError = err.message || 'Upload failed. Please check your internet connection and try again.';
+            }
+        },
+
+        async submitEditForm(event) {
+            if (this.isEditUploading || this.editError) {
+                return;
+            }
+
+            // If no replacement file was chosen, submit remarks/type update normally
+            if (!this.editFile) {
+                event.target.submit();
+                return;
+            }
+
+            this.isEditUploading = true;
+            this.editProgress = 0;
+            this.editStatusText = 'Starting direct upload...';
+            this.editErrorTitle = 'Upload Failed:';
+            this.editError = '';
+
+            if (!navigator.onLine) {
+                this.isEditUploading = false;
+                this.editStatusText = '';
+                this.editError = 'Upload failed. Please check your internet connection and try again.';
+                return;
+            }
+
+            const sessionUrl = `/evidence/${this.editForm.id}/upload-session`;
+            const completeUrl = `/evidence/${this.editForm.id}/complete-upload`;
+
+            try {
+                await this.uploadFileDirectToOneDrive(
+                    this.editFile,
+                    sessionUrl,
+                    completeUrl,
+                    {
+                        evidence_type: this.editForm.evidence_type,
+                        remarks: this.editForm.remarks
+                    },
+                    (pct, text) => {
+                        this.editProgress = pct;
+                        this.editStatusText = text;
+                    }
+                );
+            } catch (err) {
+                if (err instanceof TypeError && navigator.onLine) {
+                    this.editStatusText = 'Switching to server upload...';
+                    event.target.submit();
+                    return;
+                }
+                this.isEditUploading = false;
+                this.editProgress = 0;
+                this.editStatusText = '';
+                this.editError = err.message || 'Upload failed. Please check your internet connection and try again.';
+            }
         }
     };
 }
@@ -465,7 +670,7 @@ function evidenceManager() {
                 </div>
 
                 <!-- Form for Pending Items with Dynamic Validation & Live Preview -->
-                <form action="{{ route('batches.evidence.store', $batch) }}" method="POST" enctype="multipart/form-data" class="text-xs pt-1 space-y-4">
+                <form action="{{ route('batches.evidence.store', $batch) }}" method="POST" enctype="multipart/form-data" @submit.prevent="submitUploadForm($event)" class="text-xs pt-1 space-y-4">
                     @csrf
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
                         <div>
@@ -526,14 +731,25 @@ function evidenceManager() {
 
                         <div class="flex items-end">
                             <button type="submit" 
-                                :disabled="!uploadType || !uploadFile || !!uploadError"
-                                :class="(!uploadType || !uploadFile || !!uploadError) ? 'opacity-50 cursor-not-allowed bg-slate-400' : 'bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-500/20'"
+                                :disabled="!uploadType || !uploadFile || !!uploadError || isUploading"
+                                :class="(!uploadType || !uploadFile || !!uploadError || isUploading) ? 'opacity-50 cursor-not-allowed bg-slate-400' : 'bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-500/20'"
                                 class="w-full py-2.5 px-4 rounded-xl text-white font-semibold transition text-center flex items-center justify-center space-x-1.5">
                                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                                 </svg>
-                                <span>Upload File</span>
+                                <span x-text="isUploading ? ('Uploading ' + uploadProgress + '%') : 'Upload File'"></span>
                             </button>
+                        </div>
+                    </div>
+
+                    <!-- Direct Upload Progress Bar -->
+                    <div x-show="isUploading" x-cloak class="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-2">
+                        <div class="flex items-center justify-between text-xs font-semibold text-blue-900">
+                            <span x-text="uploadStatusText"></span>
+                            <span class="font-mono" x-text="uploadProgress + '%'"></span>
+                        </div>
+                        <div class="w-full bg-blue-100 rounded-full h-2 overflow-hidden">
+                            <div class="bg-blue-600 h-2 rounded-full transition-all duration-200" :style="'width: ' + uploadProgress + '%'"></div>
                         </div>
                     </div>
 
@@ -543,7 +759,7 @@ function evidenceManager() {
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
                         <div class="flex-1 text-xs">
-                            <span class="font-bold">File Selection Error:</span>
+                            <span class="font-bold" x-text="uploadErrorTitle"></span>
                             <span x-text="uploadError" class="ml-1"></span>
                         </div>
                         <button type="button" @click="uploadError = ''" class="text-rose-400 hover:text-rose-600 text-xs">✕</button>
@@ -970,7 +1186,7 @@ function evidenceManager() {
                 </button>
             </div>
 
-            <form :action="editForm.actionUrl" method="POST" enctype="multipart/form-data" class="mt-4 space-y-4 text-xs">
+            <form :action="editForm.actionUrl" method="POST" enctype="multipart/form-data" @submit.prevent="submitEditForm($event)" class="mt-4 space-y-4 text-xs">
                 @csrf
                 @method('PUT')
 
@@ -1027,7 +1243,7 @@ function evidenceManager() {
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
                     <div class="flex-1 text-xs">
-                        <span class="font-bold">Invalid File:</span>
+                        <span class="font-bold" x-text="editErrorTitle"></span>
                         <span x-text="editError" class="ml-1"></span>
                     </div>
                     <button type="button" @click="editError = ''" class="text-rose-400 hover:text-rose-600 text-xs">✕</button>
@@ -1074,18 +1290,29 @@ function evidenceManager() {
                         class="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-blue-500 focus:outline-none"></textarea>
                 </div>
 
+                <!-- Direct Edit Upload Progress Bar -->
+                <div x-show="isEditUploading" x-cloak class="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-2">
+                    <div class="flex items-center justify-between text-xs font-semibold text-blue-900">
+                        <span x-text="editStatusText"></span>
+                        <span class="font-mono" x-text="editProgress + '%'"></span>
+                    </div>
+                    <div class="w-full bg-blue-100 rounded-full h-2 overflow-hidden">
+                        <div class="bg-blue-600 h-2 rounded-full transition-all duration-200" :style="'width: ' + editProgress + '%'"></div>
+                    </div>
+                </div>
+
                 <!-- Modal Actions -->
                 <div class="flex items-center justify-end space-x-2 pt-3 border-t border-slate-200">
-                    <button type="button" @click="editModalOpen = false"
-                        class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold text-xs hover:bg-slate-50 transition">
+                    <button type="button" @click="editModalOpen = false" :disabled="isEditUploading"
+                        class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold text-xs hover:bg-slate-50 transition disabled:opacity-50">
                         Cancel
                     </button>
                     <button type="submit"
-                        :disabled="!!editError"
-                        :class="editError ? 'opacity-50 cursor-not-allowed bg-slate-400' : 'bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-600/20'"
+                        :disabled="!!editError || isEditUploading"
+                        :class="(editError || isEditUploading) ? 'opacity-50 cursor-not-allowed bg-slate-400' : 'bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-600/20'"
                         class="px-5 py-2 rounded-xl text-white font-semibold text-xs transition flex items-center space-x-1.5">
                         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                        <span>Save Changes</span>
+                        <span x-text="isEditUploading ? ('Uploading ' + editProgress + '%') : 'Save Changes'"></span>
                     </button>
                 </div>
             </form>
