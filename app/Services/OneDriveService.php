@@ -155,7 +155,7 @@ class OneDriveService
         // token is valid
         return $tokens['access_token'];
     }
-    public function uploadDirect($file, $folder = "MyMedia", $customFilename = null)
+    public function uploadDirect($file, $folder = "MyMedia", $customFilename = null, bool $createLink = true)
     {
         $accessToken = $this->getAccessToken();
 
@@ -175,41 +175,163 @@ class OneDriveService
 
         // URL-encode each path segment so spaces/special chars work in Graph API URLs
         $encodedPath = implode('/', array_map('rawurlencode', explode('/', $onedrivePath)));
-        $uploadUrl = "https://graph.microsoft.com/v1.0/me/drive/root:/{$encodedPath}:/content";
+        $fileSize = is_string($file) ? filesize($filePath) : $file->getSize();
 
-        /** @var Response $response */
-        $response = $this->http()->withHeaders([
-            'Authorization' => "Bearer {$accessToken}",
-            'Content-Type'  => $mimeType,
-        ])
-            ->timeout(120)
-            ->send('PUT', $uploadUrl, [
-                'body' => $stream,
-            ]);
+        // Microsoft Graph simple PUT upload is limited to 4 MB; use an upload session for larger files
+        if ($fileSize > 4 * 1024 * 1024) {
+            $this->uploadLargeFile($encodedPath, $stream, $fileSize, $accessToken);
+        } else {
+            $uploadUrl = "https://graph.microsoft.com/v1.0/me/drive/root:/{$encodedPath}:/content";
 
-        fclose($stream);
+            /** @var Response $response */
+            $response = $this->http()->withHeaders([
+                'Authorization' => "Bearer {$accessToken}",
+                'Content-Type'  => $mimeType,
+            ])
+                ->timeout(120)
+                ->send('PUT', $uploadUrl, [
+                    'body' => $stream,
+                ]);
 
-        if (!$response->successful()) {
-            throw new \Exception("OneDrive upload failed: " . $response->body());
+            fclose($stream);
+
+            if (!$response->successful()) {
+                throw new \Exception("OneDrive upload failed: " . $response->body());
+            }
         }
 
-        // Create shareable link
-        /** @var Response $linkResponse */
-        $linkResponse = $this->http()->withHeaders([
-            'Authorization' => "Bearer {$accessToken}",
-            'Content-Type' => 'application/json',
-        ])->post("https://graph.microsoft.com/v1.0/me/drive/root:/{$encodedPath}:/createLink", [
-            'type' => 'view',
-            'scope' => 'anonymous',
-        ]);
+        $shareableUrl = null;
+        if ($createLink) {
+            // Create shareable link (best-effort; do not fail upload if org policy blocks anonymous links)
+            /** @var Response $linkResponse */
+            $linkResponse = $this->http()->withHeaders([
+                'Authorization' => "Bearer {$accessToken}",
+                'Content-Type' => 'application/json',
+            ])->post("https://graph.microsoft.com/v1.0/me/drive/root:/{$encodedPath}:/createLink", [
+                'type' => 'view',
+                'scope' => 'anonymous',
+            ]);
 
-        $linkData = $linkResponse->json();
-        $shareableUrl = $linkData['link']['webUrl'] ?? null;
+            $linkData = $linkResponse->json();
+            $shareableUrl = $linkData['link']['webUrl'] ?? null;
+        }
 
         return [
             'path' => $onedrivePath,
             'url'  => $shareableUrl,
         ];
+    }
+
+    /**
+     * Create a pre-authenticated Microsoft Graph upload session URL for direct browser uploads.
+     */
+    public function createUploadSession(string $folder, string $filename): array
+    {
+        $accessToken = $this->getAccessToken();
+        $folder = trim($folder, '/');
+        $onedrivePath = "{$folder}/{$filename}";
+        $encodedPath = implode('/', array_map('rawurlencode', explode('/', $onedrivePath)));
+
+        /** @var Response $sessionResponse */
+        $sessionResponse = $this->http()->withHeaders([
+            'Authorization' => "Bearer {$accessToken}",
+            'Content-Type'  => 'application/json',
+        ])->post("https://graph.microsoft.com/v1.0/me/drive/root:/{$encodedPath}:/createUploadSession", [
+            'item' => [
+                '@microsoft.graph.conflictBehavior' => 'replace',
+            ],
+        ]);
+
+        $uploadUrl = $sessionResponse->json('uploadUrl');
+        if (!$sessionResponse->successful() || empty($uploadUrl)) {
+            throw new \Exception("Failed to create OneDrive upload session: " . $sessionResponse->body());
+        }
+
+        return [
+            'uploadUrl' => $uploadUrl,
+            'path'      => $onedrivePath,
+        ];
+    }
+
+    /**
+     * Upload files larger than 4 MB using a Microsoft Graph upload session.
+     */
+    protected function uploadLargeFile(string $encodedPath, $stream, int $fileSize, string $accessToken): void
+    {
+        try {
+            /** @var Response $sessionResponse */
+            $sessionResponse = $this->http()->withHeaders([
+                'Authorization' => "Bearer {$accessToken}",
+                'Content-Type'  => 'application/json',
+            ])->post("https://graph.microsoft.com/v1.0/me/drive/root:/{$encodedPath}:/createUploadSession", [
+                'item' => [
+                    '@microsoft.graph.conflictBehavior' => 'replace',
+                ],
+            ]);
+
+            if (!$sessionResponse->successful() || empty($sessionResponse->json('uploadUrl'))) {
+                throw new \Exception("Failed to create OneDrive upload session: " . $sessionResponse->body());
+            }
+
+            $uploadUrl = $sessionResponse->json('uploadUrl');
+            // Chunk size must be a multiple of 320 KiB (327,680 bytes); 64 * 320 KiB = 20 MiB
+            $chunkSize = 64 * 327680;
+            $offset = 0;
+
+            while (!feof($stream) && $offset < $fileSize) {
+                $chunk = fread($stream, $chunkSize);
+                if ($chunk === false || $chunk === '') {
+                    break;
+                }
+
+                $chunkLen = strlen($chunk);
+                $end = $offset + $chunkLen - 1;
+
+                /** @var Response $chunkResponse */
+                $chunkResponse = $this->http()->withHeaders([
+                    'Content-Length' => (string) $chunkLen,
+                    'Content-Range'  => "bytes {$offset}-{$end}/{$fileSize}",
+                ])
+                    ->timeout(120)
+                    ->send('PUT', $uploadUrl, [
+                        'body' => $chunk,
+                    ]);
+
+                if (!$chunkResponse->successful()) {
+                    throw new \Exception("OneDrive chunk upload failed at byte {$offset}: " . $chunkResponse->body());
+                }
+
+                $offset += $chunkLen;
+            }
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+    }
+
+    /**
+     * Fetch a file's contents from OneDrive using its Graph download URL.
+     */
+    public function downloadFile(string $path): Response
+    {
+        $normalizedPath = preg_replace('#/+#', '/', trim($path, '/'));
+        $fileInfo = $this->getFileInfo($normalizedPath);
+        $downloadUrl = $fileInfo['@microsoft.graph.downloadUrl'] ?? null;
+
+        if (!$downloadUrl) {
+            $message = $fileInfo['message'] ?? 'Download URL not found on OneDrive.';
+            throw new \Exception($message);
+        }
+
+        /** @var Response $response */
+        $response = $this->http()->timeout(120)->get($downloadUrl);
+
+        if (!$response->successful()) {
+            throw new \Exception("Failed to download file from OneDrive (HTTP {$response->status()}).");
+        }
+
+        return $response;
     }
     public function renameFolder($folderPath, $newName)
     {
